@@ -8,7 +8,7 @@ import { zeichneSzene, vorschau, einpassen, feldAusPunkt, punktAusOrt, FELD_PX, 
 import { iso } from '../grafik/hilfen.js';
 import { TOEPFE } from '../grafik/toepfe.js';
 import { mitTopf } from '../grafik/topfwahl.js';
-import { topfAuswahl, topfKaufenUndSetzen, topfWechseln, topfVon, topfWechselbar, dekoBreite, gewaehlteKategorie, meidbareKategorien, kategorieWaehlen, welk, challengesDerWoche, challengeStatus, freiePlaetze, kaufen, platzieren, moebelSetzen, pflanzeLeveln, verkaufen, raritaetPflanzen, saatPflanzen, saatSeltenheit, ernten, aktiveSaison, saisonKatalog, PREISE_PFLANZEN, PREISE_MOEBEL, PREISE_DEKO, einlagern, lagerPlatzieren, lagerListe, schmuecken, SCHMUCK } from '../spiel.js';
+import { beetErnten, reifImBeet, topfAuswahl, topfKaufenUndSetzen, topfWechseln, topfVon, topfWechselbar, dekoBreite, gewaehlteKategorie, meidbareKategorien, kategorieWaehlen, welk, challengesDerWoche, challengeStatus, freiePlaetze, kaufen, platzieren, moebelSetzen, pflanzeLeveln, verkaufen, raritaetPflanzen, saatPflanzen, saatSeltenheit, ernten, aktiveSaison, saisonKatalog, PREISE_PFLANZEN, PREISE_MOEBEL, PREISE_DEKO, einlagern, lagerPlatzieren, lagerListe, schmuecken, SCHMUCK } from '../spiel.js';
 import { PFLANZEN } from '../grafik/pflanzen.js';
 import { PFLANZEN2 } from '../grafik/pflanzen2.js';
 import { RARITAETEN } from '../grafik/raritaeten.js';
@@ -347,7 +347,12 @@ function markierungenFuer(d, aktion, hd) {
   if (!aktion) return [];
   const kat = platzKategorie(d, aktion, hd);
   if (!kat) return [];
-  return freiePlaetze(d, kat, aktion.typ).map(ort => ({ ort, ok: true, typ: aktion.typ }));
+  // Steht eine Probe, werden die übrigen Plätze dezent und der gewählte Platz nur umrandet
+  const gleich = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  return freiePlaetze(d, kat, aktion.typ).map(ort => ({
+    ort, ok: true, typ: aktion.typ,
+    stil: !probe ? 'normal' : gleich(ort, probe.ort) ? 'gewaehlt' : 'dezent'
+  }));
 }
 
 // Lagerteil: Saat wird wie Saat auf dem Beet geprüft, sonst zählt die Kategorie des Lagereintrags
@@ -1284,8 +1289,14 @@ function saatBlatt(ctx, p) {
     status = `Nächste Ernte in ${noch} ${noch === 1 ? 'Budget-Tag' : 'Budget-Tagen'}`;
   }
 
+  const beetId = p.ort && p.ort.moebel;
+  const reifeImBeet = beetId ? reifImBeet(ctx.daten, beetId) : 0;
   const erntKnopf = reif
     ? el('button', { type: 'button', class: 'knopf knopf-primaer knopf-voll', text: 'Ernten', onclick: () => ernteStarten(ctx, p, schliessen) })
+    : null;
+  // Mehrere reif im selben Beet: alle auf einmal
+  const alleKnopf = reifeImBeet > 1
+    ? el('button', { type: 'button', class: 'knopf knopf-voll', text: `Alle im Beet ernten (${reifeImBeet}) 🌾`, onclick: () => beetErnteStarten(ctx, beetId, schliessen) })
     : null;
   const entfernKnopf = el('button', {
     type: 'button',
@@ -1317,6 +1328,7 @@ function saatBlatt(ctx, p) {
     el('div', { class: 'aktionen' },
       el('p', { class: reif ? 'g20-status g20-reif' : 'g20-status', text: status }),
       erntKnopf,
+      alleKnopf,
       // Einlagern behält Stufe und Wachstum; später gratis wieder auf ein freies Beet setzen
       ...einlagernBereich(ctx, 'pflanze', p.id, schliessen),
       entfernKnopf
@@ -1326,11 +1338,38 @@ function saatBlatt(ctx, p) {
 }
 
 // Ernte: Samen gutschreiben (Münzflug über belohnen), bei Gratis-Tüte ein zweiter Hinweis
+// Alle reifen Pflanzen eines Beets ernten: speichern, dann über jeder Pflanze Samen aufsteigen lassen
+function beetErnteStarten(ctx, moebelId, schliessen) {
+  const r = beetErnten(ctx.daten, moebelId, ctx.heute);
+  if (r.fehler) return ctx.toast(r.fehler);
+  schliessen();
+  ctx.speichern(r.daten);
+  requestAnimationFrame(() => samenAufsteigen(r.ernte));
+  ctx.belohnen([{ art: 'ernte', samen: r.samen }]);
+  if (r.gratis) ctx.toast(r.gratis === 1 ? '+ eine Samentüte gratis! 🎁' : `+ ${r.gratis} Samentüten gratis! 🎁`);
+}
+
+// Über jeder geernteten Pflanze steigt „+N“ mit Münze auf (nacheinander, leicht versetzt)
+function samenAufsteigen(ernte) {
+  ernte.forEach((e, i) => {
+    const g = document.querySelector(`.ga-szene [data-art="pflanze"][data-id="${CSS.escape(e.id)}"]`);
+    if (!g) return;
+    const b = g.getBoundingClientRect();
+    const plus = el('div', { class: 'ga-ernte-plus', 'aria-hidden': 'true' }, svgBox(muenzSvg(16), 'muenze-klein'), `+${zahl(e.samen)}`);
+    plus.style.left = `${b.left + b.width / 2}px`;
+    plus.style.top = `${b.top + b.height * 0.25}px`;
+    plus.style.animationDelay = `${i * 140}ms`;
+    document.body.append(plus);
+    setTimeout(() => plus.remove(), 1700 + i * 140);
+  });
+}
+
 function ernteStarten(ctx, p, schliessen) {
   const r = ernten(ctx.daten, p.id, ctx.heute);
   if (r.fehler) return ctx.toast(r.fehler);
   schliessen();
   ctx.speichern(r.daten);
+  requestAnimationFrame(() => samenAufsteigen([{ id: p.id, samen: r.samen }]));
   ctx.belohnen([{ art: 'ernte', samen: r.samen }]);
   if (r.gratis) ctx.toast('+ eine Samentüte gratis! 🎁');
 }
@@ -1352,6 +1391,12 @@ function moebelBlatt(ctx, m) {
     def ? vorschau(def.zeichne(2, 2, m.drehung), 'ga-vorschau') : null,
     el('p', { class: 'klein', text: `Belegt ${w} × ${h} Felder · ${plaetze} ${beet ? 'Beetplätze für Saatpflanzen' : 'Stellplätze für Pflanzen'}` }),
     el('div', { class: 'aktionen' },
+      beet && reifImBeet(ctx.daten, m.id) ? el('button', {
+        type: 'button',
+        class: 'knopf knopf-primaer knopf-voll',
+        text: `Alle ernten (${reifImBeet(ctx.daten, m.id)} reif) 🌾`,
+        onclick: () => beetErnteStarten(ctx, m.id, schliessen)
+      }) : null,
       el('button', {
         type: 'button',
         class: 'knopf knopf-voll',

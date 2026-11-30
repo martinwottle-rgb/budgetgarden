@@ -17,8 +17,24 @@ const WOCHENTAG_KURZ = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const WOCHENTAG_LANG = ['montags', 'dienstags', 'mittwochs', 'donnerstags', 'freitags', 'samstags', 'sonntags'];
 const MONATE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const MIN_TAGE = 7; // ab so vielen Tagen mit Einträgen zeigen die Verlaufs-Karten ihre Diagramme
+const NICHTS = 'Nichts ausgegeben'; // Eintrag ohne Ausgabe: zählt nirgends als Ausgabe
 
 // ---------- Hilfen ----------
+
+// Ausgaben für die Statistik: echte Beträge über 0 Euro, ohne den Eintrag „Nichts ausgegeben“
+function ausgabenStat(d) {
+  return (d.buchungen || []).filter(b => b.art === 'ausgabe' && b.betrag > 0 && b.name !== NICHTS);
+}
+
+// Summe der Statistik-Ausgaben mit Datum von..bis (inklusive)
+function summeStat(d, von, bis) {
+  return ausgabenStat(d).filter(b => b.datum >= von && b.datum <= bis).reduce((s, b) => s + b.betrag, 0);
+}
+
+// Buchung mit Datum nach heute: noch nicht ausgegeben, sondern geplant
+function istGeplant(b, heute) {
+  return b.datum > heute;
+}
 
 // SVG-Element mit Attributen und Kindern. Nutzerdaten nur als Text, nie als Markup.
 function svg(tag, attr = {}, ...kinder) {
@@ -118,24 +134,26 @@ export function zeige(container, ctx) {
   const st = (d.einstellungen && d.einstellungen.startDatum) || heute;
   const zr = L.zeitraum(d, heute);
   const vb = L.verfuegbar(d, zr);
-  const ausgegeben = L.ausgabenZwischen(d, zr.start, zr.ende);
+  // Gebucht = bis heute; geplant = Buchungen mit späterem Datum (nur getrennt ausgewiesen)
+  const ausgegeben = summeStat(d, zr.start, heute);
+  const geplantAus = summeStat(d, L.datumPlusTage(heute, 1), zr.ende);
   const tagNr = L.tageZwischen(zr.start, heute) + 1;
-  const eintragTage = new Set((d.buchungen || []).filter(b => b.art === 'ausgabe' && b.betrag > 0).map(b => b.datum)).size;
+  const eintragTage = new Set(ausgabenStat(d).filter(b => !istGeplant(b, heute)).map(b => b.datum)).size;
   const genug = eintragTage >= MIN_TAGE;
 
   container.append(
     abschnitt('Überblick'),
-    kennzahlen(d, zr, vb, ausgegeben, tagNr, heute),
+    kennzahlen(d, zr, vb, ausgegeben, tagNr, heute, geplantAus),
     prognose(zr, vb.V, ausgegeben, tagNr),
     abschnitt('Verlauf'),
     verlauf(d, zr, vb.V, tagNr),
     tage30(d, heute, genug),
     abschnitt('Gewohnheiten und Kategorien'),
-    kategorien(d, zr),
+    kategorien(d, zr, heute),
     wochentage(d, heute, st, genug),
     heatmap(d, heute, st, genug),
     abschnitt('Größte Ausgaben'),
-    topListe(d),
+    topListe(d, heute),
     abschnitt('Ziele und Verträge'),
     sparziele(d, heute),
     fixkosten(d, heute),
@@ -146,7 +164,7 @@ export function zeige(container, ctx) {
 
 // ---------- a) Kennzahlen ----------
 
-function kennzahlen(d, zr, vb, ausgegeben, tagNr, heute) {
+function kennzahlen(d, zr, vb, ausgegeben, tagNr, heute, geplantAus) {
   let imBudget = 0;
   for (let i = 0; i < tagNr; i++) {
     if (L.tagErfuellt(d, L.datumPlusTage(zr.start, i))) imBudget++;
@@ -167,6 +185,7 @@ function kennzahlen(d, zr, vb, ausgegeben, tagNr, heute) {
     kachel('Tage im Budget', prozent(imBudget / tagNr), `${imBudget} von ${tagNr} Tagen bis heute`),
     kachel('Längste Serie', tage(d.spiel.besteSerie || 0), 'Längste Folge von Tagen im Budget'),
     kachel('Insgesamt angespart', euro(angespart), 'In allen Sparzielen zusammen'),
+    kachel('Geplant', euro(geplantAus), '🕒 Buchungen mit späterem Datum, nicht in Ø und Sparquote'),
     kachel('Sparquote', quote === null ? 'keine Einnahmen' : prozent(quote),
       'Aktueller Zeitraum: (Einnahmen minus Ausgaben) geteilt durch Einnahmen',
       'st12-kachel-breit',
@@ -347,16 +366,19 @@ function tage30(d, heute, genug) {
 
 // ---------- e) Kategorien mit Donut und Vergleich ----------
 
-function kategorien(d, zr) {
-  const summenVon = (z) => {
+function kategorien(d, zr, heute) {
+  // nurGeplant: nur Buchungen nach heute (für den Hinweis „davon geplant“)
+  const summenVon = (z, nurGeplant = false) => {
     const m = new Map();
-    for (const b of d.buchungen || []) {
-      if (b.art !== 'ausgabe' || b.betrag <= 0 || b.datum < z.start || b.datum > z.ende) continue;
+    for (const b of ausgabenStat(d)) {
+      if (b.datum < z.start || b.datum > z.ende) continue;
+      if (nurGeplant && !istGeplant(b, heute)) continue;
       m.set(b.kategorie, (m.get(b.kategorie) || 0) + b.betrag);
     }
     return m;
   };
   const aktuell = summenVon(zr);
+  const geplantVon = summenVon(zr, true);
   const liste = [...aktuell].sort((a, b) => b[1] - a[1]);
   if (!liste.length) {
     return karte('Ausgaben nach Kategorie', 'Anteil jeder Kategorie an den Ausgaben dieses Zeitraums', leer('Noch keine Ausgaben in diesem Zeitraum.'));
@@ -412,7 +434,8 @@ function kategorien(d, zr) {
     return el('div', { class: 'st12-kat-zeile', role: 'button', tabindex: 0,
       onclick: () => { info.textContent = `${kat.emoji} ${kat.name}: ${euro(cent)}, ${prozent(cent / gesamt)} der Ausgaben`; } },
     el('span', { class: 'st12-punkt', style: `background:${farbe(d, id)}` }),
-    el('span', { class: 'st12-kat-name', text: `${kat.emoji} ${kat.name}` }),
+    el('span', { class: 'st12-kat-name' }, `${kat.emoji} ${kat.name}`,
+      geplantVon.get(id) ? el('span', { class: 'st12-geplant-hinweis klein', text: `🕒 davon ${euro(geplantVon.get(id))} geplant` }) : null),
     el('span', { class: 'ue-zahl', text: `${euro(cent)} · ${prozent(cent / gesamt)}` }),
     trend
     );
@@ -545,15 +568,15 @@ function heatmap(d, heute, st, genug) {
 
 // ---------- h) Größte Ausgaben und häufige Notizen ----------
 
-function topListe(d) {
-  const ausgaben = (d.buchungen || []).filter(b => b.art === 'ausgabe' && b.betrag > 0);
+function topListe(d, heute) {
+  const ausgaben = ausgabenStat(d);
   if (!ausgaben.length) return karte('Größte Ausgaben', 'Die fünf teuersten Ausgaben und deine häufigsten Notizen', leer('Noch keine Ausgaben gebucht.'));
 
   const top = [...ausgaben].sort((a, b) => (b.betrag - a.betrag) || (a.datum < b.datum ? 1 : -1)).slice(0, 5);
   const notizen = new Map();
   for (const b of ausgaben) {
     const n = (b.notiz || '').trim();
-    if (!n || n === 'Nichts ausgegeben') continue;
+    if (!n || n === NICHTS) continue;
     notizen.set(n, (notizen.get(n) || 0) + 1);
   }
   const notizListe = [...notizen].sort((a, b) => b[1] - a[1]).slice(0, 5);
@@ -562,11 +585,12 @@ function topListe(d) {
     el('h3', { class: 'st12-unter', text: 'Größte Ausgaben' }),
     el('div', { class: 'st12-liste' }, top.map(b => {
       const kat = kategorieVon(d, b.kategorie);
-      return el('div', { class: 'st12-liste-zeile' },
+      const geplant = istGeplant(b, heute);
+      return el('div', { class: 'st12-liste-zeile' + (geplant ? ' st12-geplant' : '') },
         el('span', { class: 'st12-liste-emoji', 'aria-hidden': 'true', text: kat.emoji }),
         el('span', { class: 'st12-liste-text' },
           el('div', { class: 'st12-liste-name', text: b.name }),
-          el('div', { class: 'klein', text: `${kurzDatum(b.datum)} · ${kat.name}` })
+          el('div', { class: 'klein', text: `${kurzDatum(b.datum)} · ${kat.name}` + (geplant ? ' · 🕒 geplant' : '') })
         ),
         el('span', { class: 'st12-liste-wert', text: euro(b.betrag) })
       );
@@ -701,7 +725,13 @@ function fixkosten(d, heute) {
         el('span', { class: 'ue-zahl', text: `${euro(cent)} im Monat` }),
         el('span', { class: 'klein', text: einkommen > 0 ? prozent(cent / einkommen) : 'k. A.' })
       );
-    }))
+    })),
+    // Summe aller Verträge pro Monat (nicht monatliche sind schon auf den Monat umgerechnet)
+    el('div', { class: 'st12-summe' },
+      el('span', { class: 'st12-kat-name', text: 'Summe pro Monat' }),
+      el('span', { class: 'ue-zahl negativ', text: euro(gesamt) }),
+      el('span', { class: 'klein', text: einkommen > 0 ? prozent(gesamt / einkommen) : 'k. A.' })
+    )
   );
 }
 

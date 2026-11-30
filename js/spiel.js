@@ -217,7 +217,8 @@ const TUETE_VERTEILUNG = [['gewoehnlich', 60], ['selten', 28], ['episch', 10], [
 const GARANTIE_SELTEN = 10;
 const GARANTIE_LEGENDAER = 40;
 const TUETE_UMTAUSCH = { 'gewoehnlich': 10, 'selten': 20, 'episch': 40, 'legendaer': 100 };
-const ERNTE_SAMEN = { 'gewoehnlich': 8, 'selten': 15, 'episch': 30, 'legendaer': 60 };
+// Samen je Ernte (seit 30.11.: weniger, damit volle Beete das Spiel nicht überholen)
+const ERNTE_SAMEN = { 'gewoehnlich': 5, 'selten': 8, 'episch': 12, 'legendaer': 25 };
 const MAX_JE_SORTE = 3;
 const ERNTE_WARTE_TAGE = 3;
 const ERNTE_GRATIS_CHANCE = 0.1;
@@ -2116,6 +2117,29 @@ export function ernten(daten, id, heute = heuteIso()) {
   if (gratis) d.spiel.gratisTueten += 1;
   p.ernteTage = 0;
   return { daten: d, samen, gratis };
+}
+
+// Alle reifen Pflanzen eines Beets auf einmal ernten. Liefert je geernteter Pflanze {id, samen, gratis}
+// und die Summe. Ist nichts reif, kommt ein Fehler zurück.
+export function beetErnten(daten, moebelId, heute = heuteIso()) {
+  const reife = daten.spiel.gewaechshaus.pflanzen
+    .filter(p => p.saat && p.ort && p.ort.moebel === moebelId && p.stufe >= 4 && erntereif(p));
+  if (!reife.length) return fehler('In diesem Beet ist gerade nichts reif.');
+  let d = daten;
+  const ernte = [];
+  for (const p of reife) {
+    const e = ernten(d, p.id, heute);
+    if (e.fehler) continue;
+    d = e.daten;
+    ernte.push({ id: p.id, samen: e.samen, gratis: !!e.gratis });
+  }
+  return { daten: d, ernte, samen: ernte.reduce((a, x) => a + x.samen, 0), gratis: ernte.filter(x => x.gratis).length };
+}
+
+// Anzahl reifer Pflanzen in einem Beet (für den Knopf „Alle ernten“)
+export function reifImBeet(daten, moebelId) {
+  return daten.spiel.gewaechshaus.pflanzen
+    .filter(p => p.saat && p.ort && p.ort.moebel === moebelId && p.stufe >= 4 && erntereif(p)).length;
 }
 
 // Saisonartikel im Shop: Artikel der aktiven Saison, dazu jeder Artikel mit Saison-Gutschein (auch außerhalb

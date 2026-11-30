@@ -124,8 +124,10 @@ function wochenAnsicht(container, ctx, param) {
     pfeil('›', danach, 'Nächste Woche')
   );
 
+  let tempo = null; // Prognose-Tempo (Ausgaben pro Tag bisher), nur für die laufende Woche
   if (aktuell) {
     const w = L.wochenStand(d, heute);
+    tempo = w.tempo;
     container.append(budgetKarte({
       symbol: '🗓️', kopf, chip: tagesChip(w.proTag), ausgegeben: w.ausgegeben, budget: w.W,
       prognoseAusgaben: w.prognoseAusgaben, rest: w.rest, prognoseText: wochenPrognoseText(w)
@@ -138,7 +140,7 @@ function wochenAnsicht(container, ctx, param) {
       prognoseText: w.rest >= 0 ? 'Im Budget geblieben' : `${euro(-w.rest)} drüber`
     }));
   }
-  container.append(wochenKarte(ctx, L.zeitraum(d, mo), mo, 'Tag für Tag'));
+  container.append(wochenKarte(ctx, L.zeitraum(d, mo), mo, 'Tag für Tag', tempo));
 }
 
 // ---------- Monat ----------
@@ -184,7 +186,8 @@ function monatAnsicht(container, ctx, param) {
   const vb = L.verfuegbar(d, zr);
   const ausgegeben = L.ausgabenZwischen(d, zr.start, zr.ende);
   const tagesInfo = L.heute(d, heute);
-  // Wochenkarte: die Woche von heute, sonst die letzte Woche des angesehenen Zeitraums
+  // Prognose-Tempo nur für den laufenden Zeitraum; die Wochenseiten starten auf der Woche von anker
+  const tempo = istAktuell ? L.zeitraumStand(d, heute).tempo : null;
   const anker = istAktuell ? heute : zr.ende;
 
   container.append(monatKarte(d, zr, heute, istAktuell, zukunft, vb));
@@ -198,7 +201,7 @@ function monatAnsicht(container, ctx, param) {
     return;
   }
   container.append(
-    wochenKarte(ctx, zr, anker, istAktuell ? 'Diese Woche' : 'Letzte Woche des Zeitraums'),
+    wochenPager(ctx, zr, anker, tempo),
     el('div', { class: 'abschnitt', text: 'Ausgaben nach Kategorie' }),
     kategorieKarte(d, zr),
     el('div', { class: 'abschnitt', text: 'Vergleich mit früheren Zeiträumen' }),
@@ -421,8 +424,45 @@ function ganzEuro(cent) {
   return zahl(Math.round(cent / 100));
 }
 
+// Monatsansicht: eine Seite je Kalenderwoche des Zeitraums, wischbar (Scroll-Snap), Punkte zeigen die Seite.
+// Start auf der Woche von anker.
+function wochenPager(ctx, zr, anker, tempo) {
+  const heute = ctx.heute;
+  const wochen = [];
+  for (let mo = L.wochenbeginn(zr.start); mo <= zr.ende; mo = L.datumPlusTage(mo, 7)) wochen.push(mo);
+  const start = Math.max(0, wochen.indexOf(L.wochenbeginn(anker)));
+  const heuteMo = L.wochenbeginn(heute);
+  const glatt = () => (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+
+  const seiten = el('div', { class: 'st12-seiten' }, wochen.map(mo => {
+    const titel = mo === heuteMo ? 'Diese Woche' : `Woche vom ${kurzDatum(mo)} bis ${kurzDatum(L.datumPlusTage(mo, 6))}`;
+    return el('div', { class: 'st12-seite' }, wochenKarte(ctx, zr, mo, titel, tempo));
+  }));
+  const punkte = wochen.map((mo, i) => el('button', {
+    type: 'button', class: 'st12-punkt-seite' + (i === start ? ' aktiv' : ''),
+    'aria-label': `Woche ${i + 1} von ${wochen.length}`,
+    onclick: () => seiten.scrollTo({ left: i * seiten.clientWidth, behavior: glatt() })
+  }));
+  const markiere = () => {
+    const i = Math.round(seiten.scrollLeft / Math.max(1, seiten.clientWidth));
+    punkte.forEach((p, k) => p.classList.toggle('aktiv', k === i));
+  };
+  seiten.addEventListener('scroll', markiere, { passive: true });
+  // Startseite nach dem Zeichnen einstellen (Breite ist dann bekannt)
+  requestAnimationFrame(() => {
+    seiten.scrollLeft = start * seiten.clientWidth;
+    markiere();
+  });
+
+  return el('div', { class: 'st12-pager' },
+    seiten,
+    el('div', { class: 'st12-punkte', role: 'group', 'aria-label': 'Seite der Woche' }, punkte)
+  );
+}
+
 // anker: Tag, dessen Woche gezeigt wird. Zeigt Balken pro Tag gegen das Tagesbudget.
-function wochenKarte(ctx, zr, anker, titel) {
+// tempo: Prognose-Tempo in Cent pro Tag (null ohne Prognose). Kommende Tage des Zeitraums zeigen damit die Prognose.
+function wochenKarte(ctx, zr, anker, titel, tempo = null) {
   const d = ctx.daten;
   const heute = ctx.heute;
   const montag = L.wochenbeginn(anker);
@@ -430,10 +470,14 @@ function wochenKarte(ctx, zr, anker, titel) {
   for (let i = 0; i < 7; i++) {
     const datum = L.datumPlusTage(montag, i);
     const im = istImZeitraum(datum, zr);
+    const zukunft = datum > heute;
+    // Für kommende Tage im Zeitraum: Prognose = das größere aus Tempo und schon geplanten Buchungen
+    const prog = im && zukunft && tempo !== null ? Math.max(L.ausgabenAm(d, datum), tempo) : null;
     tageWerte.push({
       datum,
       im,
-      zukunft: datum > heute,
+      zukunft,
+      prog,
       ausgegeben: im ? L.ausgabenAm(d, datum) : 0,
       B: im ? L.tagesbudget(d, datum) : 0
     });
@@ -447,7 +491,7 @@ function wochenKarte(ctx, zr, anker, titel) {
   const spalte = (RECHTS - LINKS) / 7;
   const breite = Math.min(22, spalte * 0.6);
 
-  const werte = tageWerte.filter(t => t.im).flatMap(t => [t.ausgegeben, t.B]).concat([0]);
+  const werte = tageWerte.filter(t => t.im).flatMap(t => [t.ausgegeben, t.B, t.prog ?? 0]).concat([0]);
   const hoch = Math.max(1000, ...werte); // mindestens 10 € Skala
   const tief = Math.min(0, ...werte);
   const y = (v) => OBEN + ((hoch - v) / (hoch - tief)) * (UNTEN - OBEN);
@@ -458,6 +502,7 @@ function wochenKarte(ctx, zr, anker, titel) {
   const infoText = (t) => {
     const k = langDatum(t.datum);
     if (!t.im) return `${k}: nicht im Zeitraum`;
+    if (t.zukunft && t.prog !== null) return `${k}: Prognose ${euro(t.prog)}, Budget ${euro(t.B)}`;
     if (t.zukunft) return `${k}: noch offen, Budget ${euro(t.B)}`;
     return `${k}: ausgegeben ${euro(t.ausgegeben)}, Budget ${euro(t.B)}`;
   };
@@ -474,7 +519,13 @@ function wochenKarte(ctx, zr, anker, titel) {
     const m = mitte(i);
     const x0 = m - breite / 2;
     const gruppe = svg('g', { class: 'st12-tag' });
-    if (t.im && t.zukunft) {
+    if (t.im && t.zukunft && t.prog !== null) {
+      // Prognose: gestrichelt und hell, damit sie sich von echten Werten unterscheidet
+      const oben = Math.min(y(t.prog), y0);
+      const h = Math.max(2, Math.abs(y(t.prog) - y0));
+      gruppe.append(svg('rect', { x: x0.toFixed(1), y: oben.toFixed(1), width: breite.toFixed(1), height: h.toFixed(1), rx: 4, class: 'st12-prognose' }));
+      gruppe.append(svg('text', { x: m.toFixed(1), y: (y(t.prog) - 5).toFixed(1), 'text-anchor': 'middle', class: 'st12-balkenwert st12-prog-wert' }, ganzEuro(t.prog)));
+    } else if (t.im && t.zukunft) {
       const oben = Math.min(y(t.B), y0);
       const h = Math.max(2, Math.abs(y(t.B) - y0));
       gruppe.append(svg('rect', { x: x0.toFixed(1), y: oben.toFixed(1), width: breite.toFixed(1), height: h.toFixed(1), rx: 4, class: 'st12-zukunft' }));
@@ -507,13 +558,15 @@ function wochenKarte(ctx, zr, anker, titel) {
   const w = L.woche(d, anker);
   return el('section', { class: 'karte' },
     el('h2', { class: 'st12-titel', text: titel }),
-    el('p', { class: 'klein st12-erklaer', text: 'Balken = deine Ausgaben pro Tag, gestrichelte Linie = dein Tagesbudget' }),
+    el('p', { class: 'klein st12-erklaer', text: 'Balken = deine Ausgaben pro Tag, gestrichelte Linie = dein Tagesbudget' + (tempo !== null ? '. Kommende Tage: Prognose nach deinem bisherigen Tempo.' : '') }),
     chart,
     info,
     el('div', { class: 'st12-legende klein' },
       el('span', {}, el('span', { class: 'st12-muster gut' }), 'im Budget'),
       el('span', {}, el('span', { class: 'st12-muster drueber' }), 'über dem Budget'),
-      el('span', {}, el('span', { class: 'st12-muster zukunft' }), 'kommt noch'),
+      tempo !== null
+        ? el('span', {}, el('span', { class: 'st12-muster prognose' }), 'Prognose')
+        : el('span', {}, el('span', { class: 'st12-muster zukunft' }), 'kommt noch'),
       el('span', {}, el('span', { class: 'st12-muster linie' }), 'Tagesbudget')
     ),
     el('div', { class: 'ue-woche-werte' },
@@ -620,12 +673,22 @@ function buchungenKarte(ctx, zr) {
 
   if (!liste.length) return el('section', { class: 'karte leer klein', text: 'In diesem Zeitraum ist noch nichts gebucht.' });
 
-  const katIds = [...new Set(liste.map(b => b.kategorie))];
+  // „Nichts ausgegeben“ ist keine Ausgabe: keine eigene Kategorie im Filter
+  const istNichts = (b) => b.betrag === 0 && b.notiz === NICHTS;
+  const katIds = [...new Set(liste.filter(b => !istNichts(b)).map(b => b.kategorie))];
   let filter = null;
   const chips = el('div', { class: 'chips ue-filter', role: 'group', 'aria-label': 'Nach Kategorie filtern' });
   const liste_el = el('div', { class: 'liste' });
 
   function zeileFuer(b) {
+    // Tag ohne Ausgaben: leise Zeile mit Häkchen, ohne Betrag (antippen zum Löschen bleibt)
+    if (istNichts(b)) {
+      return el('button', { type: 'button', class: 'listen-zeile ue-nichts', onclick: () => buchungSheet(ctx, b) },
+        el('span', { class: 'symbol-kreis', 'aria-hidden': 'true', text: '✅' }),
+        el('span', { class: 'text' },
+          el('div', { class: 'titelzeile', text: 'Tag ohne Ausgaben' }),
+          el('div', { class: 'klein', text: kurzDatum(b.datum) })));
+    }
     const kat = kategorieVon(d, b.kategorie);
     const info = `${kurzDatum(b.datum)} · ${ART_TEXT[b.art]}` + (b.notiz && b.notiz !== b.name ? ' · ' + b.notiz : '');
     return el('button', { type: 'button', class: 'listen-zeile', onclick: () => buchungSheet(ctx, b) },
@@ -639,7 +702,7 @@ function buchungenKarte(ctx, zr) {
   }
 
   function listeZeichnen() {
-    const sichtbar = filter ? liste.filter(b => b.kategorie === filter) : liste;
+    const sichtbar = filter ? liste.filter(b => b.kategorie === filter && !istNichts(b)) : liste;
     liste_el.replaceChildren(...(sichtbar.length
       ? sichtbar.map(zeileFuer)
       : [el('div', { class: 'listen-zeile klein', text: 'Keine Buchungen in dieser Kategorie.' })]));

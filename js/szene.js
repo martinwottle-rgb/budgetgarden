@@ -1126,18 +1126,30 @@ function plus(x, y) {
     `<path d="${d}" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" pointer-events="none"/>`;
 }
 // Platz-Kreis (freier Platz auf einem Moebel oder Haken): weisse Aussenkontur, dunkle Innenkontur, pulsiert, Plus in der Mitte
-function platzMarke(x, y, attr, k) {
+function platzMarke(x, y, attr, k, stil = 'normal') {
   const r = MARKE_R, v = markeVersatz(k), dauer = `${MARKE_PULS}s`;
-  return `<circle cx="${f(x)}" cy="${f(y)}" r="${r}" fill="${MARKE_FARBE}" fill-opacity="0.45" stroke="#fff" stroke-width="3" ${attr}>` +
+  if (stil === 'gewaehlt') {
+    return `<circle cx="${f(x)}" cy="${f(y)}" r="${r}" fill="#fff" fill-opacity="0.01" stroke="#f2c14e" stroke-width="3" ${attr}/>`;
+  }
+  if (stil === 'dezent') {
+    return `<circle cx="${f(x)}" cy="${f(y)}" r="${r - 3}" fill="${MARKE_FARBE}" fill-opacity="0.18" stroke="#fff" stroke-width="1.5" stroke-opacity="0.8" ${attr}/>`;
+  }
+  return `<circle cx="${f(x)}" cy="${f(y)}" r="${r}" fill="${MARKE_FARBE}" fill-opacity="0.3" stroke="#fff" stroke-width="2.5" ${attr}>` +
     `<animate attributeName="r" values="${r};${r + 2};${r}" dur="${dauer}" begin="${v}" repeatCount="indefinite"/></circle>` +
     `<circle cx="${f(x)}" cy="${f(y)}" r="${r - 2.5}" fill="none" stroke="#6b4a3a" stroke-width="1.2" pointer-events="none">` +
     `<animate attributeName="r" values="${r - 2.5};${r - 0.5};${r - 2.5}" dur="${dauer}" begin="${v}" repeatCount="indefinite"/></circle>` +
     plus(x, y);
 }
 // Raute (Bodenfeld oder Moebel-Grundflaeche): kraeftige Fuellung, weisse Kontur, gestrichelte Innenkontur mit wanderndem Strich
-function feldMarke(pts, attr, k) {
+function feldMarke(pts, attr, k, stil = 'normal') {
   const liste = pts.map(p2).join(' ');
-  return `<polygon points="${liste}" fill="${MARKE_FARBE}" fill-opacity="0.45" stroke="#fff" stroke-width="3" stroke-linejoin="round" ${attr}/>` +
+  if (stil === 'gewaehlt') {
+    return `<polygon points="${liste}" fill="#fff" fill-opacity="0.01" stroke="#f2c14e" stroke-width="3" stroke-linejoin="round" ${attr}/>`;
+  }
+  if (stil === 'dezent') {
+    return `<polygon points="${liste}" fill="${MARKE_FARBE}" fill-opacity="0.06" stroke="#fff" stroke-width="1.2" stroke-opacity="0.7" stroke-dasharray="4 4" stroke-linejoin="round" ${attr}/>`;
+  }
+  return `<polygon points="${liste}" fill="${MARKE_FARBE}" fill-opacity="0.2" stroke="#fff" stroke-width="2" stroke-linejoin="round" ${attr}/>` +
     `<polygon points="${liste}" fill="none" stroke="#6b4a3a" stroke-width="1.6" stroke-dasharray="6 4" stroke-linejoin="round" pointer-events="none">` +
     `<animate attributeName="stroke-dashoffset" from="0" to="-10" dur="0.8s" begin="${markeVersatz(k)}" repeatCount="indefinite"/></polygon>`;
 }
@@ -1194,7 +1206,7 @@ function markierungenSvg(liste, moebel, hk) {
     if (Array.isArray(ort.feld)) {
       const [gx, gy] = ort.feld;
       const w = ort.breite > 1 ? ort.breite : 1;
-      s += feldMarke([iso(gx, gy), iso(gx + w, gy), iso(gx + w, gy + 1), iso(gx, gy + 1)], attr, k++);
+      s += feldMarke([iso(gx, gy), iso(gx + w, gy), iso(gx + w, gy + 1), iso(gx, gy + 1)], attr, k++, mk.stil);
     } else if (Number.isFinite(ort.gx) && Number.isFinite(ort.gy)) {
       // Moebel-Position: Grundflaeche des Moebels in der Drehung des Ortes
       const def = hat(MOEBEL_ALLE, mk.typ);
@@ -1202,18 +1214,18 @@ function markierungenSvg(liste, moebel, hk) {
       const tiefe = def ? def.tiefe : 1;
       const [w, h] = ort.drehung === 90 ? [tiefe, breite] : [breite, tiefe];
       const { gx, gy } = ort;
-      s += feldMarke([iso(gx, gy), iso(gx + w, gy), iso(gx + w, gy + h), iso(gx, gy + h)], attr, k++);
+      s += feldMarke([iso(gx, gy), iso(gx + w, gy), iso(gx + w, gy + h), iso(gx, gy + h)], attr, k++, mk.stil);
     } else if (ort.moebel !== undefined) {
       const m = (moebel || []).find(x => x.id === ort.moebel);
       const pos = m && platzVon(m, ort.platz);
       if (pos) {
         const p = iso(pos.gx, pos.gy, pos.z);
-        s += platzMarke(p[0], p[1], attr, k++);
+        s += platzMarke(p[0], p[1], attr, k++, mk.stil);
       }
     } else if (ort.haken !== undefined && Object.prototype.hasOwnProperty.call(hk, ort.haken)) {
       const h = hk[ort.haken];
       const p = iso(h.gx, h.gy, HAKEN_Z);
-      s += platzMarke(p[0], p[1], attr, k++);
+      s += platzMarke(p[0], p[1], attr, k++, mk.stil);
     }
   }
   return s;
@@ -1405,7 +1417,10 @@ export function zeichneSzene(container, zustand) {
         const hoeheObj = o.art === 'pflanze' ? geschaetzteHoehe(o, def) : DEKO_AUF_MOEBEL[o.typ];
         const sk = pos.hoehe && hoeheObj ? Math.min(skala, pos.hoehe / hoeheObj) : skala;
         const fuss = iso(pos.gx, pos.gy, pos.z);
-        const svg = platziert(fuss, inhalt, attr, sk);
+        // Beetpflanzen: größere unsichtbare Tippfläche, damit man die Pflanze trifft und nicht das Beet
+        const treffer = pos.beet && o.art === 'pflanze'
+          ? '<ellipse cx="0" cy="-17" rx="10" ry="20" fill="#fff" fill-opacity="0.001"/>' : '';
+        const svg = platziert(fuss, treffer + inhalt, attr, sk);
         if (istLicht) lichtEintraege.push({ key: e.key + 0.5, svg: lampenSchein(uid, o.typ, fuss) + svg });
         else e.aufsatz.push({ z: pos.z, svg });
       }

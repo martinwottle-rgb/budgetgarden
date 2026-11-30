@@ -1,0 +1,125 @@
+/* Übersicht: Woche/Monat-Segment, Wochenseiten in der Monatsansicht, Prognose, geplante Buchungen */
+
+/* Segment Woche/Monat: Höhe nach Inhalt, damit die 44-px-Tippflächen nichts überlagern */
+.wk-segment {
+  height: auto;
+  min-height: 44px;
+  margin: 10px 0 16px;
+}
+
+.wk-segment button {
+  min-height: 40px;
+}
+
+/* ---------- Wochenseiten (Monatsansicht) ---------- */
+
+.st12-seiten {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 14px; /* Platz für den Schatten der Karten */
+}
+
+.st12-seiten::-webkit-scrollbar { display: none; }
+
+.st12-seite {
+  flex: 0 0 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.st12-seite > .karte { margin-bottom: 0; }
+
+.st12-punkte {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 8px;
+}
+
+.st12-punkt-seite {
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.st12-punkt-seite::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(107, 74, 58, 0.28);
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.st12-punkt-seite.aktiv::before {
+  width: 20px;
+  border-radius: 4px;
+  background: var(--braun);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st12-punkt-seite::before { transition: none; }
+}
+
+/* ---------- Prognose für kommende Tage ---------- */
+
+.st12-prognose {
+  fill: #e9f3e6;
+  stroke: #6fae6a;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  opacity: 0.9;
+}
+
+.st12-prog-wert { fill: #5d7f5a; font-weight: 700; }
+
+.st12-muster.prognose {
+  background: #e9f3e6;
+  border: 1.5px dashed #6fae6a;
+  box-sizing: border-box;
+}
+
+/* ---------- Geplante Buchungen (Datum nach heute) ---------- */
+
+.st12-geplant { opacity: 0.7; }
+
+.st12-geplant-hinweis {
+  display: block;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Summenzeile der Fixkosten ---------- */
+
+.st12-summe {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 2px solid rgba(107, 74, 58, 0.2);
+  font-size: 15px;
+}
+
+.st12-summe .st12-kat-name { font-weight: 800; }
+
+/* Tag ohne Ausgaben in der Buchungsliste: leise */
+.ue-nichts { opacity: 0.7; }
+.ue-nichts .titelzeile { font-weight: 600; color: var(--braun-2, #8a6a58); }

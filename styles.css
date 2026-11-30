@@ -2623,3 +2623,31 @@ button.h20-kachel { cursor: pointer; }
 .karte.ga-probe { background: transparent; box-shadow: none; border: 0; padding: 4px 2px; }
 .ga-probe .ga-abbruch { box-shadow: inset 0 0 0 2px rgba(107, 74, 58, 0.25), 0 3px 10px rgba(61, 43, 32, 0.18); }
 .ga-probe .ga-ok { box-shadow: 0 3px 0 rgba(61, 43, 32, 0.25), 0 3px 10px rgba(61, 43, 32, 0.18); }
+
+/* Ernte: über jeder Pflanze steigen die geernteten Samen auf */
+.ga-ernte-plus {
+  position: fixed;
+  z-index: 80;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 14px;
+  background: rgba(251, 243, 230, 0.95);
+  color: var(--braun);
+  font-weight: 800;
+  font-size: 15px;
+  box-shadow: 0 3px 10px rgba(61, 43, 32, 0.2);
+  transform: translate(-50%, 0);
+  pointer-events: none;
+  opacity: 0;
+  animation: ga-ernte-hoch 1.5s cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
+}
+.ga-ernte-plus .muenze-klein { display: inline-flex; width: 16px; height: 16px; }
+@keyframes ga-ernte-hoch {
+  0% { opacity: 0; transform: translate(-50%, 6px) scale(0.6); }
+  18% { opacity: 1; transform: translate(-50%, -6px) scale(1.1); }
+  70% { opacity: 1; transform: translate(-50%, -38px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -56px) scale(0.95); }
+}
+@media (prefers-reduced-motion: reduce) { .ga-ernte-plus { animation-duration: 0.01s; } }

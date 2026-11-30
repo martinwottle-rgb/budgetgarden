@@ -1515,18 +1515,34 @@ test('Ernte: Abklingzeit 3 Budget-Tage, Samen je Seltenheit', () => {
   const bereit = saatPflanze(mitBeet(basis(0, 2800)), 'basilikum', 4, 3);
   const r = S.ernten(bereit, 'sp1', HEUTE);
   klappt(r, 'Ernte nach 3 Budget-Tagen');
-  gleich([r.samen, r.daten.spiel.samen, r.daten.spiel.xp], [15, 15, 2815], 'selten: 15 Samen, auch XP');
+  gleich([r.samen, r.daten.spiel.samen, r.daten.spiel.xp], [8, 8, 2808], 'selten: 8 Samen, auch XP');
   gleich(r.daten.spiel.gewaechshaus.pflanzen.find(p => p.id === 'sp1').stufe, 4, 'Stufe 4 bleibt');
   scheitert(S.ernten(r.daten, 'sp1', HEUTE), 'sofort nach der Ernte nicht erneut');
   const legendaer = saatPflanze(mitBeet(basis(0, 2800)), 'safran', 4, 3);
-  gleich(S.ernten(legendaer, 'sp1', HEUTE).samen, 60, 'legendär: 60 Samen');
+  gleich(S.ernten(legendaer, 'sp1', HEUTE).samen, 25, 'legendär: 25 Samen');
   const gewoehnlich = saatPflanze(mitBeet(basis(0, 2800)), 'minze', 4, 3);
-  gleich(S.ernten(gewoehnlich, 'sp1', HEUTE).samen, 8, 'gewöhnlich: 8 Samen');
+  gleich(S.ernten(gewoehnlich, 'sp1', HEUTE).samen, 5, 'gewöhnlich: 5 Samen');
   const z = saatPflanze(mitBeet(mitGehalt('2026-10-01')), 'basilikum', 4, 0);
   const z1 = S.bewerte(z, '2026-10-03').daten;
   scheitert(S.ernten(z1, 'sp1', HEUTE), 'nach 2 Budget-Tagen noch nicht');
   const z2 = S.bewerte(z1, '2026-10-04').daten;
   klappt(S.ernten(z2, 'sp1', HEUTE), 'nach 3 Budget-Tagen erntereif');
+});
+
+test('Beet: alle reifen Pflanzen auf einmal ernten', () => {
+  let d = mitBeet(basis(0, 2800));
+  d = saatPflanze(d, 'basilikum', 4, 3, 'a');
+  d.spiel.gewaechshaus.pflanzen.find(p => p.id === 'a').ort.platz = 0;
+  d = saatPflanze(d, 'minze', 4, 3, 'b');
+  d.spiel.gewaechshaus.pflanzen.find(p => p.id === 'b').ort.platz = 1;
+  d = saatPflanze(d, 'safran', 4, 1, 'c');
+  d.spiel.gewaechshaus.pflanzen.find(p => p.id === 'c').ort.platz = 2;
+  gleich(S.reifImBeet(d, 'b1'), 2, 'zwei reif, eine wächst noch');
+  const r = S.beetErnten(d, 'b1', HEUTE);
+  klappt(r, 'Beet ernten');
+  gleich([r.ernte.map(e => e.id), r.samen, r.daten.spiel.samen], [['a', 'b'], 13, 13], 'selten 8 + gewöhnlich 5');
+  gleich(S.reifImBeet(r.daten, 'b1'), 0, 'danach nichts mehr reif');
+  scheitert(S.beetErnten(r.daten, 'b1', HEUTE), 'zweimal geht nicht');
 });
 
 test('Ernte: 10 % Gratis-Tüte, deterministisch', () => {

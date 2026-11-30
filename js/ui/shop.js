@@ -22,18 +22,30 @@ import { iso, poly, linie, kreis } from '../grafik/hilfen.js';
 import { vorschau, einpassen } from '../szene.js';
 import { el, muenzSvg, svgBox, zahl } from './bausteine.js';
 
-const REITER = [
-  { id: 'lager', name: 'Lager 📦' },
-  { id: 'pflanze', name: 'Pflanzen' },
-  { id: 'moebel', name: 'Möbel' },
-  { id: 'deko', name: 'Deko' },
-  { id: 'topf', name: 'Töpfe 🪴' },
-  { id: 'erweiterung', name: 'Erweiterungen' },
-  { id: 'raritaet', name: 'Raritäten ✨' },
-  { id: 'tuete', name: 'Samentüten 🌱' },
-  { id: 'saison', name: 'Saison 🍂' },
-  { id: 'design', name: 'Designs 🎨' }
+// Zwei Hauptkategorien, je Hauptkategorie Unterkategorien (Pillen, waagerecht wischbar)
+const HAUPT = [
+  { id: 'pflanzen', name: 'Pflanzen', unter: [
+    { id: 'pflanze', name: 'Pflanzen' },
+    { id: 'topf', name: 'Töpfe 🪴' },
+    { id: 'tuete', name: 'Samentüten 🌱' },
+    { id: 'raritaet', name: 'Raritäten ✨' },
+    { id: 'saison', name: 'Saison 🍂' },
+    { id: 'lager', name: 'Lager 📦' }
+  ] },
+  { id: 'einrichtung', name: 'Einrichtung', unter: [
+    { id: 'moebel', name: 'Möbel' },
+    { id: 'deko', name: 'Deko' },
+    { id: 'teppich', name: 'Teppiche' },
+    { id: 'saison', name: 'Saison 🍂' },
+    { id: 'design', name: 'Designs 🎨' },
+    { id: 'erweiterung', name: 'Erweiterungen' },
+    { id: 'lager', name: 'Lager 📦' }
+  ] }
 ];
+// Unterkategorien, die in beiden Hauptkategorien vorkommen, sind über die Hauptkategorie eindeutig
+const HAUPT_VON_UNTER = { pflanze: 'pflanzen', topf: 'pflanzen', tuete: 'pflanzen', raritaet: 'pflanzen', moebel: 'einrichtung', deko: 'einrichtung', teppich: 'einrichtung', design: 'einrichtung', erweiterung: 'einrichtung' };
+// Saison-Artikel nach Art: Pflanzen (Pflanze und Saat) oder Einrichtung (Deko)
+const SAISON_ART_HAUPT = { pflanze: 'pflanzen', saat: 'pflanzen', deko: 'einrichtung' };
 const KEIN_PLATZ = 'Kein freier Platz, verkaufe oder verschiebe etwas';
 const KEIN_BEET = 'Kein freier Beetplatz, kauf ein Beet im Möbel-Reiter';
 const BEET_HINWEIS = 'Für Saatgut aus Samentüten';
@@ -61,51 +73,158 @@ const moebelDef = (typ) => MOEBEL[typ] || MOEBEL2[typ] || null;
 const dekoDef = (typ) => DEKO[typ] || DEKO2[typ] || null;
 const istBeet = (typ) => !!(MOEBEL2[typ] && MOEBEL2[typ].beet);
 
-// Zustand: gewählter Reiter bleibt beim Neuzeichnen erhalten
+// Zustand: gewählte Hauptkategorie und Unterkategorie bleiben beim Neuzeichnen erhalten
+let hauptWahl = 'pflanzen';
 let reiterWahl = 'pflanze';
+
+// Aufruf von außen: { reiter } mit Unterkategorie (z. B. 'topf'), optional { haupt: 'einrichtung' }.
+// 'lager' und 'saison' ohne Hauptkategorie gehören zu Pflanzen.
+function wahlAusParam(param) {
+  if (!param || !param.reiter) return;
+  const unter = param.reiter;
+  const haupt = param.haupt || HAUPT_VON_UNTER[unter] || 'pflanzen';
+  const h = HAUPT.find(x => x.id === haupt);
+  if (!h || !h.unter.some(u => u.id === unter)) return;
+  hauptWahl = h.id;
+  reiterWahl = unter;
+}
 
 export function zeige(container, ctx, param) {
   const d = ctx.daten;
-  // Aufruf mit Reiter, z. B. aus „Topf ändern“: { reiter: 'topf' }
-  if (param && param.reiter && REITER.some(r => r.id === param.reiter)) reiterWahl = param.reiter;
+  wahlAusParam(param);
+  // Ist die gewählte Unterkategorie nicht in der Hauptkategorie, nimmt die Leiste die erste
+  let haupt = HAUPT.find(h => h.id === hauptWahl) || HAUPT[0];
+  if (!haupt.unter.some(u => u.id === reiterWahl)) reiterWahl = haupt.unter[0].id;
   const saison = aktiveSaison(ctx.heute);
-  // Lager-Reiter nur mit eingelagerten Teilen, Saison-Reiter in der Saison oder mit Saison-Gutschein
-  const ansicht = {
-    lager: lagerListe(d).length > 0,
-    saison: !!saison || saisonGutscheine(d) > 0
-  };
-  if (reiterWahl === 'saison' && !ansicht.saison) reiterWahl = 'pflanze';
-  if (reiterWahl === 'lager' && !ansicht.lager) reiterWahl = 'pflanze';
-  const gutscheine = (d.spiel.gutscheine || []).length;
+  const punkte = gutscheinPunkte(ctx);
   // filter(Boolean): ein null würde von append() als Text "null" angezeigt
   container.append(...[
     el('h1', { class: 'titel', text: 'Shop' }),
-    samenStand(d),
-    gutscheine ? el('section', { class: 'karte sp12-gutschein-hinweis', text: `🎁 Du hast ${gutscheine} ${gutscheine === 1 ? 'Gutschein' : 'Gutscheine'}` }) : null,
-    reiterLeiste(ctx, ansicht),
-    inhaltDesReiters(ctx, saison)
+    hauptLeiste(ctx, punkte),
+    unterLeiste(ctx, haupt, punkte),
+    inhaltDerUnterkategorie(ctx, saison)
   ].filter(Boolean));
   einpassen(container);
+  // Aktive Pille in die Sicht rollen (waagerecht, ohne die Seite zu verschieben)
+  const aktiv = container.querySelector('.sh-unter .aktiv');
+  const leiste = container.querySelector('.sh-unter');
+  if (aktiv && leiste) leiste.scrollLeft = Math.max(0, aktiv.offsetLeft - (leiste.clientWidth - aktiv.offsetWidth) / 2);
 }
 
-// Anzahl der Saison-Gutscheine (Tagesgeschenk, Adventskalender)
-function saisonGutscheine(d) {
-  return (d.spiel.gutscheine || []).filter(g => g.kategorie === 'saison').length;
+// Gutschein-Zahlen je Unterkategorie: { 'haupt/unter': n }. Jeder Gutschein zählt einmal.
+function gutscheinPunkte(ctx) {
+  const punkte = {};
+  const saisonArt = {};
+  for (const a of saisonKatalog(ctx.daten, ctx.heute)) saisonArt[a.typ] = a.art;
+  for (const g of (ctx.daten.spiel.gutscheine || [])) {
+    const ziel = gutscheinZiel(g, saisonArt);
+    if (!ziel) continue;
+    const schluessel = ziel.haupt + '/' + ziel.unter;
+    punkte[schluessel] = (punkte[schluessel] || 0) + 1;
+  }
+  return punkte;
 }
 
-function inhaltDesReiters(ctx, saison) {
-  if (reiterWahl === 'lager') return lagerBereich(ctx);
-  if (reiterWahl === 'topf') return topfBereich(ctx);
-  if (reiterWahl === 'raritaet') return el('div', { class: 'raster' }, raritaetenListe(ctx.daten).map(r => raritaetKarte(ctx, r)));
-  if (reiterWahl === 'tuete') return tuetenBereich(ctx);
-  if (reiterWahl === 'saison') return saisonBereich(ctx, saison);
+// Hauptkategorie und Unterkategorie, in der ein Gutschein eingelöst werden kann (null, wenn keine passt)
+function gutscheinZiel(g, saisonArt) {
+  const typ = g.typ;
+  if (g.kategorie === 'saison') {
+    const haupt = SAISON_ART_HAUPT[saisonArt[typ]];
+    return haupt ? { haupt, unter: 'saison' } : null;
+  }
+  if (g.kategorie === 'deko') {
+    return { haupt: 'einrichtung', unter: typ !== '*' && istTeppich(typ) ? 'teppich' : 'deko' };
+  }
+  if (['pflanze', 'topf', 'tuete', 'raritaet'].includes(g.kategorie)) return { haupt: 'pflanzen', unter: g.kategorie };
+  if (['moebel', 'erweiterung', 'design'].includes(g.kategorie)) return { haupt: 'einrichtung', unter: g.kategorie };
+  return null;
+}
+
+// Teppich = Deko-Artikel mit Bodenbelag-Grafik (Teppiche aus teppiche.js, dazu der Grund-Teppich)
+function istTeppich(typ) {
+  const def = dekoDef(typ);
+  return !!(def && def.bodenbelag);
+}
+
+// Hauptkategorien als großer Umschalter, mit Summe der Gutscheine
+function hauptLeiste(ctx, punkte) {
+  return el('div', { class: 'sh-haupt', role: 'group', 'aria-label': 'Hauptkategorie' }, HAUPT.map(h => {
+    const summe = h.unter.reduce((s, u) => s + (punkte[h.id + '/' + u.id] || 0), 0);
+    const aktiv = h.id === hauptWahl;
+    return el('button', {
+      type: 'button',
+      class: 'sh-haupt-knopf' + (aktiv ? ' aktiv' : ''),
+      'aria-pressed': aktiv ? 'true' : 'false',
+      onclick: () => {
+        hauptWahl = h.id;
+        reiterWahl = h.unter[0].id;
+        ctx.navigiere('shop');
+      }
+    },
+      el('span', { text: h.name }),
+      summe ? punktZahl(summe, `${summe} Gutscheine in dieser Kategorie`) : null);
+  }));
+}
+
+// Unterkategorien als waagerecht wischbare Pillen, Gutschein-Punkt je Pille
+function unterLeiste(ctx, haupt, punkte) {
+  return el('div', { class: 'sh-unter', role: 'group', 'aria-label': 'Unterkategorie' }, haupt.unter.map(u => {
+    const n = punkte[haupt.id + '/' + u.id] || 0;
+    const aktiv = u.id === reiterWahl;
+    return el('button', {
+      type: 'button',
+      class: 'sh-pille' + (aktiv ? ' aktiv' : ''),
+      'aria-pressed': aktiv ? 'true' : 'false',
+      onclick: () => {
+        reiterWahl = u.id;
+        ctx.navigiere('shop');
+      }
+    }, u.name, n ? punktZahl(n, `${n} Gutscheine einlösbar`) : null);
+  }));
+}
+
+// Kleiner Koralle-Punkt mit Zahl (Gutscheine)
+function punktZahl(n, bezeichnung) {
+  return el('span', { class: 'sh-punkt', role: 'img', 'aria-label': bezeichnung, text: String(n) });
+}
+
+// Leertext für eine leere Unterkategorie
+function leer(text) {
+  return el('p', { class: 'sh-leer klein', text });
+}
+
+// Raster aus Karten, bei keiner Karte der Leertext
+function rasterOder(karten, text) {
+  return karten.length ? el('div', { class: 'raster' }, karten) : leer(text);
+}
+
+// Unterkategorie in der Leiste gewählt: der jeweilige Bereich, nur gefiltert
+function inhaltDerUnterkategorie(ctx, saison) {
+  const alle = (kategorien) => (a) => kategorien.includes(a.kategorie);
+  if (hauptWahl === 'pflanzen') {
+    if (reiterWahl === 'lager') return lagerBereich(ctx, ['pflanze', 'topf']);
+    if (reiterWahl === 'topf') return topfBereich(ctx);
+    if (reiterWahl === 'raritaet') return rasterOder(raritaetenListe(ctx.daten).map(r => raritaetKarte(ctx, r)), 'Noch keine Raritäten.');
+    if (reiterWahl === 'tuete') return tuetenBereich(ctx);
+    if (reiterWahl === 'saison') return saisonBereich(ctx, saison, ['pflanze', 'saat']);
+    return katalogBereich(ctx, a => a.kategorie === 'pflanze', 'Gerade gibt es keine Pflanzen.');
+  }
+  if (reiterWahl === 'lager') return lagerBereich(ctx, ['moebel', 'deko']);
+  if (reiterWahl === 'saison') return saisonBereich(ctx, saison, ['deko']);
   if (reiterWahl === 'design') return designBereich(ctx);
-  // Reihenfolge: Gutscheine, dann kaufbar (freigeschaltet), dann gesperrt; jeweils nach Level und Preis
+  if (reiterWahl === 'teppich') return katalogBereich(ctx, a => a.kategorie === 'deko' && istTeppich(a.typ), 'Gerade gibt es keine Teppiche.');
+  if (reiterWahl === 'deko') return katalogBereich(ctx, a => a.kategorie === 'deko' && !istTeppich(a.typ), 'Gerade gibt es keine Deko.');
+  if (reiterWahl === 'moebel') return katalogBereich(ctx, alle(['moebel']), 'Gerade gibt es keine Möbel.');
+  return katalogBereich(ctx, alle(['erweiterung']), 'Gerade gibt es keine Erweiterungen.');
+}
+
+// Katalog-Raster für eine Unterkategorie. Reihenfolge: Gutscheine, dann kaufbar, dann gesperrt; jeweils nach Level und Preis
+function katalogBereich(ctx, passt, leertext) {
   const rang = (a) => (a.gutschein ? 0 : a.freigeschaltet ? 1 : 2);
-  const karten = katalog(ctx.daten).filter(a => a.kategorie === reiterWahl)
+  const karten = katalog(ctx.daten).filter(passt)
     .sort((x, y) => rang(x) - rang(y) || x.level - y.level || x.preis - y.preis)
     .map(a => (a.kategorie === 'erweiterung' ? erweiterungKarte(ctx, a) : artikelKarte(ctx, a)));
-  return el('div', { class: 'raster' }, karten);
+  return rasterOder(karten, leertext);
 }
 
 // Karte für Raritäten (goldener Rahmen): gesperrt mit Silhouette, Bedingung und Fortschritt;
@@ -147,34 +266,6 @@ function raritaetKarte(ctx, r) {
       }
     })
   );
-}
-
-// Samen-Stand oben
-function samenStand(d) {
-  const lv = levelAus(d.spiel.xp).level;
-  return el('section', { class: 'karte sh-stand' },
-    svgBox(muenzSvg(32), 'muenze-symbol'),
-    el('div', { class: 'sh-stand-text' },
-      el('div', { class: 'klein', text: 'Deine Samen' }),
-      el('div', { class: 'sh-stand-zahl', text: zahl(d.spiel.samen) })
-    ),
-    el('div', { class: 'sh-stand-level klein', text: `Level ${lv}` })
-  );
-}
-
-// Lager und Saison nur, wenn sie etwas zu zeigen haben (ansicht: { lager, saison })
-function reiterLeiste(ctx, ansicht) {
-  const liste = REITER.filter(r => (r.id !== 'saison' || ansicht.saison) && (r.id !== 'lager' || ansicht.lager));
-  return el('div', { class: 'reiter sh-reiter' }, liste.map(r => el('button', {
-    type: 'button',
-    class: r.id === reiterWahl ? 'aktiv' : null,
-    text: r.name,
-    'aria-pressed': r.id === reiterWahl ? 'true' : 'false',
-    onclick: () => {
-      reiterWahl = r.id;
-      ctx.navigiere('shop');
-    }
-  })));
 }
 
 // Karte für Pflanzen, Möbel und Deko. Antippen öffnet das Kauf-Blatt.
@@ -378,10 +469,13 @@ function saisonEnde(heute) {
   return `${String(tag).padStart(2, '0')}.${String(monat).padStart(2, '0')}.${jahr}`;
 }
 
-function saisonBereich(ctx, saison) {
+// arten: welche Saisonarten zu dieser Unterkategorie gehören (Pflanzen: pflanze und saat, Einrichtung: deko)
+function saisonBereich(ctx, saison, arten) {
   // Saisonartikel sind nur in ihrer Saison zu haben und danach dauerhaft im Besitz, daher ohne Level-Sperre.
   // Saison-Gutscheine (gutschein: true) zeigt saisonKatalog auch außerhalb der Saison, dort gratis.
-  const liste = saisonKatalog(ctx.daten, ctx.heute).map(a => ({ ...a, freigeschaltet: true }));
+  const liste = saisonKatalog(ctx.daten, ctx.heute)
+    .filter(a => arten.includes(a.art))
+    .map(a => ({ ...a, freigeschaltet: true }));
   const banner = saison
     ? [
       el('div', { class: 's20-banner-titel', text: `${SAISON_NAME[saison]}-Saison ${SAISON_EMOJI[saison]}` }),
@@ -393,7 +487,7 @@ function saisonBereich(ctx, saison) {
     ];
   return el('div', {},
     el('section', { class: 'karte s20-banner' }, banner),
-    el('div', { class: 'raster' }, liste.map(a => saisonKarte(ctx, a)))
+    rasterOder(liste.map(a => saisonKarte(ctx, a)), 'Gerade keine Saisonartikel. Die nächste Saison bringt neue.')
   );
 }
 
@@ -420,8 +514,10 @@ function saisonKarte(ctx, a) {
 
 const hatEintrag = (tabelle, typ) => Object.prototype.hasOwnProperty.call(tabelle, typ);
 
-function lagerBereich(ctx) {
-  return el('div', { class: 'raster' }, lagerListe(ctx.daten).map(e => lagerKarte(ctx, e)));
+// kategorien: Lagerteile dieser Unterkategorie (Pflanzen: pflanze und topf, Einrichtung: moebel und deko)
+function lagerBereich(ctx, kategorien) {
+  const liste = lagerListe(ctx.daten).filter(e => kategorien.includes(e.kategorie));
+  return rasterOder(liste.map(e => lagerKarte(ctx, e)), 'Hier liegt gerade nichts. Eingelagerte Teile findest du hier.');
 }
 
 // Karte wie artikelKarte. Antippen startet die Platzwahl im Garten (lagerId), ohne Kosten.
