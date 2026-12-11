@@ -204,12 +204,31 @@ function render() {
   kopfAktualisieren();
 }
 
-tabs.addEventListener('click', (e) => {
-  const knopf = e.target.closest('[data-ziel]');
-  if (knopf) navigiere(knopf.dataset.ziel);
-});
-kopf.muenze.addEventListener('click', () => samenBlattZeigen());
-kopf.zahnrad.addEventListener('click', () => navigiere('einstellungen'));
+// Feste Leisten (unten die Tabs, oben Samen und Zahnrad) reagieren schon beim Loslassen des Fingers. Sonst verschluckt
+// iOS den ersten Tipp, solange die Seite nach dem Scrollen noch nachschwingt, und man muss zweimal tippen.
+function sofortTippen(wurzel, finde, aktion) {
+  let start = null;
+  wurzel.addEventListener('touchstart', (e) => {
+    const ziel = e.touches.length === 1 ? finde(e.target) : null;
+    start = ziel ? { ziel, x: e.touches[0].clientX, y: e.touches[0].clientY, zeit: Date.now() } : null;
+  }, { passive: true });
+  wurzel.addEventListener('touchend', (e) => {
+    if (!start) return;
+    const t = e.changedTouches[0];
+    const ziel = finde(e.target);
+    const kurz = Date.now() - start.zeit < 700 && Math.hypot(t.clientX - start.x, t.clientY - start.y) < 12;
+    if (kurz && ziel === start.ziel) {
+      e.preventDefault();  // kein zusätzlicher Klick hinterher
+      aktion(ziel);
+    }
+    start = null;
+  });
+  // Maus und Tastatur weiter über den normalen Klick
+  wurzel.addEventListener('click', (e) => { const ziel = finde(e.target); if (ziel) aktion(ziel); });
+}
+sofortTippen(tabs, (el) => el && el.closest && el.closest('[data-ziel]'), (knopf) => navigiere(knopf.dataset.ziel));
+sofortTippen(kopf.muenze, (el) => (kopf.muenze.contains(el) ? kopf.muenze : null), () => samenBlattZeigen());
+sofortTippen(kopf.zahnrad, (el) => (kopf.zahnrad.contains(el) ? kopf.zahnrad : null), () => navigiere('einstellungen'));
 
 // ---------- Kopfleiste ----------
 
@@ -724,7 +743,7 @@ const levelKreis = document.querySelector('.kopf-level');
 levelKreis.classList.add('sp12-level-knopf');
 levelKreis.setAttribute('role', 'button');
 levelKreis.setAttribute('tabindex', '0');
-levelKreis.addEventListener('click', levelBlattZeigen);
+sofortTippen(levelKreis, (el) => (levelKreis.contains(el) ? levelKreis : null), () => levelBlattZeigen());
 levelKreis.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();

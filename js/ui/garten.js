@@ -704,7 +704,8 @@ function zoomEinrichten(platz, karte, schluessel = null) {
       pinch = { d0: abstand(e.touches), s0: zoom.s, anker: svgPunkt(m[0], m[1]) };
       pan = null;
       gesteStarten();
-    } else if (e.touches.length === 1 && zoom.s > 1.001 && !bewegen && !aufObjekt(e.target)) {
+    } else if (e.touches.length === 1 && zoom.s > 1.001 && !bewegen) {
+      // Gezoomt verschiebt ein Finger überall, auch auf Pflanzen und Möbeln; ein Tipp ohne Bewegung öffnet weiter das Objekt
       pan = { x: e.touches[0].clientX, y: e.touches[0].clientY, bewegt: false };
     }
   }, { passive: false });
@@ -737,7 +738,15 @@ function zoomEinrichten(platz, karte, schluessel = null) {
   }, { passive: false });
 
   platz.addEventListener('touchend', (e) => {
-    if (pinch && e.touches.length < 2) { pinch = null; klickSperre = true; setTimeout(() => { klickSperre = false; }, 350); }
+    if (pinch && e.touches.length < 2) {
+      pinch = null;
+      klickSperre = true;
+      setTimeout(() => { klickSperre = false; }, 350);
+      // Ein Finger bleibt liegen: direkt mit ihm weiterschieben
+      if (e.touches.length === 1 && zoom.s > 1.001 && !bewegen) {
+        pan = { x: e.touches[0].clientX, y: e.touches[0].clientY, bewegt: true };
+      }
+    }
     if (pan && e.touches.length === 0) {
       if (pan.bewegt) { klickSperre = true; setTimeout(() => { klickSperre = false; }, 350); }
       pan = null;
