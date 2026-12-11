@@ -606,7 +606,9 @@ function zoomEinrichten(platz, karte, schluessel = null) {
       URL.revokeObjectURL(url);
     }
   };
-  // Geste beginnen: SVG aus der Seite nehmen (auch versteckt bremst es), Bild an seine Stelle
+  // Geste beginnen: Bild über das SVG legen und das SVG unsichtbar machen (gemessen genauso schnell wie Entfernen).
+  // Das SVG muss in der Seite bleiben: Auf dem iPhone gehen die weiteren Fingerbewegungen an das Element, das der Finger
+  // zuerst berührt hat. Ist es entfernt, kommen sie hier nicht mehr an und das iPhone zoomt die ganze Seite.
   const gesteStarten = () => {
     if (geste || !bild || bild.cx !== zoom.cx || bild.cy !== zoom.cy || bild.s !== zoom.s) return;
     const r = rahmen();
@@ -615,10 +617,9 @@ function zoomEinrichten(platz, karte, schluessel = null) {
     c.style.height = `${r.height}px`;
     c.style.transform = 'none';
     geste = { bild, raf: 0 };
-    platz.style.height = `${r.height}px`;  // ohne SVG würde der Platz sonst zusammenfallen
     platz.append(c);
-    svg.remove();
-    if (ueber) ueber.remove();
+    svg.style.visibility = 'hidden';
+    if (ueber) ueber.style.visibility = 'hidden';
   };
   // Transform des Bilds aus Ausschnitt des Bilds und aktuellem Ausschnitt
   const bildZeigen = () => {
@@ -636,15 +637,14 @@ function zoomEinrichten(platz, karte, schluessel = null) {
       b.canvas.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${k.toFixed(4)})`;
     });
   };
-  // Geste beenden: SVG mit neuem Ausschnitt zurück; das Bild bleibt kurz darüber, bis das SVG gezeichnet ist
+  // Geste beenden: SVG mit neuem Ausschnitt wieder sichtbar; das Bild bleibt kurz darüber, bis das SVG gezeichnet ist
   const gesteBeenden = () => {
     if (!geste) return;
     const c = geste.bild.canvas;
     if (geste.raf) cancelAnimationFrame(geste.raf);
     geste = null;
-    platz.insertBefore(svg, c);
-    if (ueber) platz.insertBefore(ueber, c);
-    platz.style.removeProperty('height');
+    svg.style.removeProperty('visibility');
+    if (ueber) ueber.style.removeProperty('visibility');
     anwenden();
     requestAnimationFrame(() => requestAnimationFrame(() => c.remove()));
   };

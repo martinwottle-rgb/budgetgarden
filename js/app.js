@@ -204,13 +204,22 @@ function render() {
   kopfAktualisieren();
 }
 
+// Kein Zoomen der ganzen Seite mit zwei Fingern (iOS ignoriert user-scalable=no). Das Gewächshaus zoomt selbst.
+for (const art of ['gesturestart', 'gesturechange']) document.addEventListener(art, (e) => e.preventDefault(), { passive: false });
+
 // Feste Leisten (unten die Tabs, oben Samen und Zahnrad) reagieren schon beim Loslassen des Fingers. Sonst verschluckt
 // iOS den ersten Tipp, solange die Seite nach dem Scrollen noch nachschwingt, und man muss zweimal tippen.
+let zuletztGescrollt = 0;
+window.addEventListener('scroll', () => { zuletztGescrollt = Date.now(); }, { passive: true });
 function sofortTippen(wurzel, finde, aktion) {
   let start = null;
+  let gesperrtBis = 0;  // nach einem Auslösen keinen zweiten Klick werten
+  const ausloesen = (ziel) => { gesperrtBis = Date.now() + 600; aktion(ziel); };
   wurzel.addEventListener('touchstart', (e) => {
     const ziel = e.touches.length === 1 ? finde(e.target) : null;
     start = ziel ? { ziel, x: e.touches[0].clientX, y: e.touches[0].clientY, zeit: Date.now() } : null;
+    // Seite schwingt gerade nach: sofort auslösen, iOS meldet das Loslassen dann nicht immer als Tipp
+    if (ziel && Date.now() - zuletztGescrollt < 150) { start = null; ausloesen(ziel); }
   }, { passive: true });
   wurzel.addEventListener('touchend', (e) => {
     if (!start) return;
@@ -219,12 +228,16 @@ function sofortTippen(wurzel, finde, aktion) {
     const kurz = Date.now() - start.zeit < 700 && Math.hypot(t.clientX - start.x, t.clientY - start.y) < 12;
     if (kurz && ziel === start.ziel) {
       e.preventDefault();  // kein zusätzlicher Klick hinterher
-      aktion(ziel);
+      ausloesen(ziel);
     }
     start = null;
   });
   // Maus und Tastatur weiter über den normalen Klick
-  wurzel.addEventListener('click', (e) => { const ziel = finde(e.target); if (ziel) aktion(ziel); });
+  wurzel.addEventListener('click', (e) => {
+    if (Date.now() < gesperrtBis) return;
+    const ziel = finde(e.target);
+    if (ziel) aktion(ziel);
+  });
 }
 sofortTippen(tabs, (el) => el && el.closest && el.closest('[data-ziel]'), (knopf) => navigiere(knopf.dataset.ziel));
 sofortTippen(kopf.muenze, (el) => (kopf.muenze.contains(el) ? kopf.muenze : null), () => samenBlattZeigen());

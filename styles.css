@@ -2660,3 +2660,6 @@ button.h20-kachel { cursor: pointer; }
 .szene-pause * { animation-play-state: paused !important; }
 
 .sh-vorschau .vorschau-bild { display: block; width: 100%; height: auto; }
+
+/* Kein Zoomen der ganzen Seite mit zwei Fingern; Scrollen bleibt erlaubt (das Gewächshaus zoomt selbst) */
+html { touch-action: pan-x pan-y; }
