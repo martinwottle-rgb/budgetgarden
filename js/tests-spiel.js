@@ -1529,6 +1529,16 @@ test('Ernte: Abklingzeit 3 Budget-Tage, Samen je Seltenheit', () => {
   klappt(S.ernten(z2, 'sp1', HEUTE), 'nach 3 Budget-Tagen erntereif');
 });
 
+test('Gutschein verkaufen: halber Ladenpreis, Gutschein weg', () => {
+  const d = basis(100, 0);
+  d.spiel.gutscheine = [{ kategorie: 'pflanze', typ: 'monstera' }];
+  gleich(S.gutscheinWert(d, 'pflanze', 'monstera'), 100, 'Monstera 200, halber Preis 100');
+  const r = S.gutscheinVerkaufen(d, 'pflanze', 'monstera', HEUTE);
+  klappt(r, 'verkaufen');
+  gleich([r.erloes, r.daten.spiel.samen, r.daten.spiel.gutscheine.length, r.daten.spiel.xp], [100, 200, 0, 0], 'Samen dazu, Gutschein weg, keine XP');
+  scheitert(S.gutscheinVerkaufen(r.daten, 'pflanze', 'monstera', HEUTE), 'ohne Gutschein nicht');
+});
+
 test('Beet: alle reifen Pflanzen auf einmal ernten', () => {
   let d = mitBeet(basis(0, 2800));
   d = saatPflanze(d, 'basilikum', 4, 3, 'a');

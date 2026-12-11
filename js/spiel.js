@@ -1859,6 +1859,30 @@ function gutscheinAusDatum(liste, heute, salz) {
   return liste[Math.floor(r * liste.length)];
 }
 
+// Wert eines Gutscheins beim Verkauf: halber Ladenpreis des Teils (Teile ohne Ladenpreis, z. B. Meilensteine: 0)
+export function gutscheinWert(daten, kategorie, typ) {
+  if (!gutscheinFuer(daten, kategorie, typ)) return 0;
+  let preis = 0;
+  if (kategorie === 'saison') preis = hat(SAISON_ARTIKEL, typ) && !SAISON_ARTIKEL[typ].exklusiv ? (SAISON_ARTIKEL[typ].preis || 0) : 0;
+  else {
+    const e = katalog(daten).find(k => k.kategorie === kategorie && k.typ === typ);
+    preis = e && e.preis ? e.preis : 0;
+  }
+  return Math.floor(preis / 2);
+}
+
+// Gutschein verkaufen statt einlösen: Gutschein weg, halber Ladenpreis als Samen
+export function gutscheinVerkaufen(daten, kategorie, typ, heute = heuteIso()) {
+  const wert = gutscheinWert(daten, kategorie, typ);
+  if (!wert) return fehler('Diesen Gutschein kann man nicht verkaufen.');
+  const d = migriere(kopie(daten));
+  const g = gutscheinFuer(d, kategorie, typ);
+  d.spiel.gutscheine.splice(d.spiel.gutscheine.indexOf(g), 1);
+  d.spiel.samen += wert;
+  verlaufEintragen(d, heute, 'verkauf', 'Gutschein verkauft', wert);
+  return { daten: d, erloes: wert };
+}
+
 // Gutschein eines Artikels (kategorie + typ) oder null
 // Ein Gutschein mit typ '*' gilt für ein Teil nach Wahl dieser Kategorie bis Level bisLevel (Start-Gutschein).
 export function gutscheinFuer(daten, kategorie, typ) {

@@ -5,7 +5,7 @@
 import {
   katalog, freiePlaetze, kaufen, levelAus, ERWEITERUNGEN, raritaetenListe,
   samentuete, saatSeltenheit, saisonKatalog, aktiveSaison, designListe, designKaufen, designWaehlen, lagerListe,
-  topfKatalog, topfKaufen, lagerVerkaufen, topfAuswahl, topfKaufenUndSetzen
+  topfKatalog, topfKaufen, lagerVerkaufen, gutscheinWert, gutscheinVerkaufen, topfAuswahl, topfKaufenUndSetzen
 } from '../spiel.js';
 import { TOEPFE } from '../grafik/toepfe.js';
 import { mitTopf } from '../grafik/topfwahl.js';
@@ -431,6 +431,18 @@ function kaufBlatt(ctx, a) {
         }
       }),
       gratis ? el('p', { class: 'klein sh-grund', text: 'Dafür wird ein Gutschein eingelöst.' }) : null,
+      // Gutschein lieber zu Samen machen: halber Ladenpreis, wie beim normalen Verkauf
+      gratis && gutscheinWert(ctx.daten, a.kategorie, a.typ) ? el('button', {
+        type: 'button', class: 'knopf knopf-voll',
+        text: `Gutschein verkaufen für ${zahl(gutscheinWert(ctx.daten, a.kategorie, a.typ))} Samen`,
+        onclick: () => {
+          const v = gutscheinVerkaufen(ctx.daten, a.kategorie, a.typ, ctx.heute);
+          if (v.fehler) return ctx.toast(v.fehler);
+          blatt.schliessen();
+          ctx.speichern(v.daten);
+          ctx.toast(`Gutschein verkauft: +${zahl(v.erloes)} Samen`);
+        }
+      }) : null,
       grund ? el('p', { class: 'sh-grund', text: grund }) : null,
       el('button', { type: 'button', class: 'knopf knopf-leise knopf-voll', text: 'Abbrechen', onclick: () => blatt.schliessen() })
     )
@@ -853,7 +865,12 @@ function oeffneTuete(ctx, r, vorherAnzahl) {
     })
   );
 
-  hinter.append(buehne, aktionen);
+  // Schließen oben rechts, sichtbar sobald die Karte steht
+  const zu = el('button', {
+    type: 'button', class: 's20-zu', 'aria-label': 'Schließen', text: '✕',
+    onclick: (ev) => { ev.stopPropagation(); schliesse(); }
+  });
+  hinter.append(zu, buehne, aktionen);
   hinter.addEventListener('click', () => {
     if (stufe >= 4) return;
     timer.forEach(clearTimeout);
