@@ -226,7 +226,7 @@ const ERNTE_GRATIS_CHANCE = 0.1;
 // Neue Möbel, falls MOEBEL2 fehlt: Breite, Tiefe, Stellplätze (beet = Beetplatz)
 const MOEBEL_NEU_MASSE = {
   kraeuterbeet: { breite: 2, tiefe: 1, plaetze: 4, beet: true },
-  hochbeet: { breite: 2, tiefe: 2, plaetze: 6, beet: true },
+  hochbeet: { breite: 2, tiefe: 2, plaetze: 9, beet: true },
   sideboard: { breite: 2, tiefe: 1, plaetze: 3 },
   pflanzentreppe: { breite: 1, tiefe: 1, plaetze: 3 },
   vitrine: { breite: 1, tiefe: 1, plaetze: 2 },

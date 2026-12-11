@@ -605,8 +605,10 @@ export const MOEBEL2 = {
     tiefe: 2,
     beet: true,
     plaetze: [
-      { dx: 0.4, dy: 0.6, z: 55, beet: true }, { dx: 1.0, dy: 0.6, z: 55, beet: true }, { dx: 1.6, dy: 0.6, z: 55, beet: true },
-      { dx: 0.4, dy: 1.35, z: 55, beet: true }, { dx: 1.0, dy: 1.35, z: 55, beet: true }, { dx: 1.6, dy: 1.35, z: 55, beet: true },
+      // 3 x 3 Plätze. Die Nummern 0 bis 5 bleiben hintere und vordere Reihe (wie früher), 6 bis 8 ist die mittlere Reihe.
+      { dx: 0.45, dy: 0.45, z: 55, beet: true }, { dx: 1.0, dy: 0.45, z: 55, beet: true }, { dx: 1.55, dy: 0.45, z: 55, beet: true },
+      { dx: 0.45, dy: 1.5, z: 55, beet: true }, { dx: 1.0, dy: 1.5, z: 55, beet: true }, { dx: 1.55, dy: 1.5, z: 55, beet: true },
+      { dx: 0.45, dy: 0.98, z: 55, beet: true }, { dx: 1.0, dy: 0.98, z: 55, beet: true }, { dx: 1.55, dy: 0.98, z: 55, beet: true },
     ],
     zeichne: (gx, gy, drehung = 0) => hochbeetZeichnen(gx, gy, drehung),
   },

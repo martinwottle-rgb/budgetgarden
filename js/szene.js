@@ -1302,7 +1302,9 @@ export function punktAusOrt(ort, zustand) {
 // Inhalt eines Moebels. Mit schichten(gx, gy, drehung): je Schicht deren svg, danach die Objekte, deren Platz-z in
 // [schicht.z, naechste schicht.z) liegt (tiefer liegende Plaetze zur untersten Schicht). Ohne schichten: zeichne() und alle Aufsaetze.
 function moebelInhalt(e) {
-  const { m, def, aufsatz } = e;
+  const { m, def } = e;
+  // Auf demselben Brett bzw. Beet: hintere Objekte zuerst (Höhe, dann Tiefe), unabhängig von der Pflanzreihenfolge
+  const aufsatz = [...e.aufsatz].sort((a, b) => a.z - b.z || (a.tiefe || 0) - (b.tiefe || 0));
   const sch = typeof def.schichten === 'function' ? [...(def.schichten(m.gx, m.gy, m.drehung) || [])].sort((a, b) => a.z - b.z) : [];
   if (!sch.length) return def.zeichne(m.gx, m.gy, m.drehung) + aufsatz.map((a) => a.svg).join('');
   const lagen = sch.map(() => '');
@@ -1422,7 +1424,7 @@ export function zeichneSzene(container, zustand) {
           ? '<ellipse cx="0" cy="-17" rx="10" ry="20" fill="#fff" fill-opacity="0.001"/>' : '';
         const svg = platziert(fuss, treffer + inhalt, attr, sk);
         if (istLicht) lichtEintraege.push({ key: e.key + 0.5, svg: lampenSchein(uid, o.typ, fuss) + svg });
-        else e.aufsatz.push({ z: pos.z, svg });
+        else e.aufsatz.push({ z: pos.z, tiefe: pos.gx + pos.gy, svg });
       }
     } else if (o.ort.feld) {
       const [gx, gy] = o.ort.feld;
