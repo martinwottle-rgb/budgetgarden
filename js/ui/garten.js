@@ -4,7 +4,7 @@
 // im Shop (param.platzieren).
 
 import * as L from '../logik.js';
-import { zeichneSzene, vorschau, einpassen, feldAusPunkt, punktAusOrt, FELD_PX, erntereif, ERNTE_WARTE_TAGE } from '../szene.js';
+import { zeichneSzene, phaseAus, vorschau, einpassen, feldAusPunkt, punktAusOrt, FELD_PX, erntereif, ERNTE_WARTE_TAGE } from '../szene.js';
 import { iso } from '../grafik/hilfen.js';
 import { TOEPFE } from '../grafik/toepfe.js';
 import { mitTopf } from '../grafik/topfwahl.js';
@@ -62,6 +62,8 @@ let konfettiNaechstes = false;
 // Probeplatzierung bei der Platzwahl: {schluessel, ort, daten}. Der Garten wird mit diesen Daten gezeichnet,
 // gespeichert und bezahlt wird erst mit dem Haken.
 let probe = null;
+// Zuletzt erzeugtes Bild der Szene mit Schlüssel (Garten, Tageszeit, Zoom) für den sofortigen Wechsel in den Garten
+let gartenBild = null;
 let konfettiGold = false;
 // Zoom der Szene: s = Faktor (1 bis ZOOM_MAX), cx/cy = Mitte des Ausschnitts in SVG-Einheiten (null = Mitte).
 // Bleibt über Neuzeichnen hinweg erhalten (nach jedem Speichern wird der Garten neu aufgebaut).
@@ -203,7 +205,7 @@ export function zeige(container, ctx, param) {
   const platz = el('div', { class: 'szene-platz zi12-platz' });
   const karte = el('section', { class: 'karte szene-karte ga-szene' }, platz);
   container.append(karte);
-  zeichneSzene(platz, {
+  const zustand = {
     ...gh,
     groesse: gh.groesse,
     welk: welk(d, hd),
@@ -211,8 +213,30 @@ export function zeige(container, ctx, param) {
     design: d.spiel.design,
     saison: aktiveSaison(hd),
     markierungen: markierungenFuer(d, aktion, hd)
-  });
-  zoomEinrichten(platz, karte);
+  };
+  // Sofort-Bild: Hat sich seit dem letzten Besuch nichts geändert (Garten, Tageszeit, Zoom), zeigt der Garten zuerst das
+  // gemerkte Bild der Szene und setzt das SVG direkt danach ein. Der Wechsel in den Garten wirkt dann sofort.
+  const schluessel = JSON.stringify([zustand, phaseAus(new Date())]);
+  const sofort = !aktion && !bewegen && zoom.s <= 1.001 && gartenBild && gartenBild.schluessel === schluessel ? gartenBild : null;
+  if (sofort) {
+    const c = sofort.canvas;
+    c.style.width = `${sofort.breite}px`;
+    c.style.height = `${sofort.hoehe}px`;
+    c.style.transform = 'none';
+    platz.style.height = `${sofort.hoehe}px`;
+    platz.append(c);
+    setTimeout(() => {
+      if (!platz.isConnected) return;
+      zeichneSzene(platz, zustand);
+      platz.append(c);
+      platz.style.removeProperty('height');
+      zoomEinrichten(platz, karte, schluessel);
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (c.parentNode === platz) c.remove(); }));
+    }, 30);
+  } else {
+    zeichneSzene(platz, zustand);
+    zoomEinrichten(platz, karte, schluessel);
+  }
   platz.addEventListener('click', (e) => szeneKlick(e, ctx, aktion));
   // Im Bewegungsmodus gehört jeder Klick den Zeigerereignissen, nicht dem Blatt
   platz.addEventListener('click', (e) => { if (bewegen) { e.stopPropagation(); e.preventDefault(); } }, true);
@@ -517,12 +541,113 @@ function punktIm(svg, x, y) {
 
 // ---------- Zoom: zwei Finger zum Zoomen, ein Finger zum Verschieben (nur gezoomt), Doppeltipp ----------
 
-function zoomEinrichten(platz, karte) {
+function zoomEinrichten(platz, karte, schluessel = null) {
   const svg = platz.querySelector('svg');
   if (!svg) return;
+  // Ebene mit bewegten Teilchen (Staub, Schnee usw.), liegt über der Szene und folgt dem Ausschnitt
+  const ueber = platz.querySelector('svg.szene-ueber');
   const vb0 = svg.getAttribute('viewBox').split(/[\s,]+/).map(Number);
   const [x0, y0, w0, h0] = vb0;
   if (zoom.cx === null) zoom = { s: 1, cx: x0 + w0 / 2, cy: y0 + h0 / 2 };
+
+  // Schnelles Zoomen (gemessen ~18-mal mehr Bilder pro Sekunde): Während einer Geste wird nicht das SVG mit seinen
+  // tausenden Elementen neu gezeichnet, sondern ein vorher erzeugtes Bild der Szene per CSS-Transform verschoben und
+  // skaliert (Grafikkarte). Beim Loslassen wird der Ausschnitt einmal scharf ins SVG übernommen.
+  let bild = null;      // { canvas, cx, cy, s }: Bild der Szene im Ausschnitt, in dem es erzeugt wurde
+  let geste = null;     // { bild, raf } während einer Geste mit Bild
+  let bildTimer = 0;
+  const rahmen = () => platz.getBoundingClientRect();
+  const vbText = () => {
+    const w = w0 / zoom.s, h = h0 / zoom.s;
+    return `${(zoom.cx - w / 2).toFixed(2)} ${(zoom.cy - h / 2).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`;
+  };
+  // Bild der Szene in Ruhe erzeugen (kostet je nach Gerät ein paar hundert ms, deshalb nie während einer Geste)
+  const bildPlanen = () => {
+    clearTimeout(bildTimer);
+    bild = null;
+    const los = () => bildErzeugen().catch(() => { bild = null; });
+    // Erst nach 1,5 s Ruhe, damit ein schneller Wechsel in einen anderen Bereich nicht in die Erzeugung fällt
+    bildTimer = setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(los, { timeout: 2000 }) : los()), 1500);
+  };
+  const bildErzeugen = async () => {
+    if (!svg.isConnected || geste) return;
+    const stand = { cx: zoom.cx, cy: zoom.cy, s: zoom.s };
+    const r = rahmen();
+    if (!r.width) return;
+    const xml = new XMLSerializer().serializeToString(svg);
+    const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }));
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      // Doppelte Auflösung als Reserve fürs Hineinzoomen, begrenzt auf eine sichere Canvas-Größe
+      const k = Math.min(2 * (window.devicePixelRatio || 1), 4096 / Math.max(r.width, r.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(r.width * k);
+      c.height = Math.round(r.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      c.className = 'szene-bild';
+      c.setAttribute('aria-hidden', 'true');
+      // Nur gültig, wenn sich der Ausschnitt inzwischen nicht geändert hat
+      if (stand.cx === zoom.cx && stand.cy === zoom.cy && stand.s === zoom.s) {
+        bild = { canvas: c, ...stand };
+        // Für den nächsten Wechsel in den Garten merken (eigene Kopie, das Zoom-Bild wird während Gesten bewegt)
+        if (schluessel && zoom.s <= 1.001) {
+          const kopie = document.createElement('canvas');
+          kopie.width = c.width;
+          kopie.height = c.height;
+          kopie.getContext('2d').drawImage(c, 0, 0);
+          kopie.className = 'szene-bild';
+          kopie.setAttribute('aria-hidden', 'true');
+          gartenBild = { schluessel, canvas: kopie, breite: r.width, hoehe: r.height };
+        }
+      }
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
+  // Geste beginnen: SVG aus der Seite nehmen (auch versteckt bremst es), Bild an seine Stelle
+  const gesteStarten = () => {
+    if (geste || !bild || bild.cx !== zoom.cx || bild.cy !== zoom.cy || bild.s !== zoom.s) return;
+    const r = rahmen();
+    const c = bild.canvas;
+    c.style.width = `${r.width}px`;
+    c.style.height = `${r.height}px`;
+    c.style.transform = 'none';
+    geste = { bild, raf: 0 };
+    platz.style.height = `${r.height}px`;  // ohne SVG würde der Platz sonst zusammenfallen
+    platz.append(c);
+    svg.remove();
+    if (ueber) ueber.remove();
+  };
+  // Transform des Bilds aus Ausschnitt des Bilds und aktuellem Ausschnitt
+  const bildZeigen = () => {
+    if (!geste) return;
+    if (geste.raf) return;
+    geste.raf = requestAnimationFrame(() => {
+      geste.raf = 0;
+      const b = geste.bild;
+      const r = rahmen();
+      const wB = w0 / b.s, hB = h0 / b.s;
+      const k = zoom.s / b.s;
+      const w = w0 / zoom.s, h = h0 / zoom.s;
+      const tx = k * ((b.cx - wB / 2) - (zoom.cx - w / 2)) * r.width / wB;
+      const ty = k * ((b.cy - hB / 2) - (zoom.cy - h / 2)) * r.height / hB;
+      b.canvas.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${k.toFixed(4)})`;
+    });
+  };
+  // Geste beenden: SVG mit neuem Ausschnitt zurück; das Bild bleibt kurz darüber, bis das SVG gezeichnet ist
+  const gesteBeenden = () => {
+    if (!geste) return;
+    const c = geste.bild.canvas;
+    if (geste.raf) cancelAnimationFrame(geste.raf);
+    geste = null;
+    platz.insertBefore(svg, c);
+    if (ueber) platz.insertBefore(ueber, c);
+    platz.style.removeProperty('height');
+    anwenden();
+    requestAnimationFrame(() => requestAnimationFrame(() => c.remove()));
+  };
 
   // Ausschnitt setzen; Mitte so begrenzen, dass er im ursprünglichen Bild bleibt
   const anwenden = () => {
@@ -530,16 +655,22 @@ function zoomEinrichten(platz, karte) {
     const w = w0 / zoom.s, h = h0 / zoom.s;
     zoom.cx = Math.min(x0 + w0 - w / 2, Math.max(x0 + w / 2, zoom.cx));
     zoom.cy = Math.min(y0 + h0 - h / 2, Math.max(y0 + h / 2, zoom.cy));
-    svg.setAttribute('viewBox', `${(zoom.cx - w / 2).toFixed(2)} ${(zoom.cy - h / 2).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`);
     // Gezoomt: Seite scrollt nicht unter dem Finger, ein Finger verschiebt den Ausschnitt
     if (zoom.s > 1.001) svg.style.touchAction = 'none';
     else svg.style.removeProperty('touch-action');
     knopf.hidden = zoom.s <= 1.001;
+    if (geste) return bildZeigen();
+    const t = vbText();
+    if (svg.getAttribute('viewBox') !== t) {
+      svg.setAttribute('viewBox', t);
+      if (ueber) ueber.setAttribute('viewBox', t);
+      bildPlanen();
+    }
   };
-  // SVG-Einheiten je Bildschirmpixel und Bildschirmpunkt in SVG-Koordinaten
-  const einheit = () => (w0 / zoom.s) / svg.getBoundingClientRect().width;
+  // SVG-Einheiten je Bildschirmpixel und Bildschirmpunkt in SVG-Koordinaten (Rahmen des Platzes, auch während der Geste gültig)
+  const einheit = () => (w0 / zoom.s) / rahmen().width;
   const svgPunkt = (x, y) => {
-    const r = svg.getBoundingClientRect();
+    const r = rahmen();
     const w = w0 / zoom.s, h = h0 / zoom.s;
     return [zoom.cx - w / 2 + (x - r.left) * w / r.width, zoom.cy - h / 2 + (y - r.top) * h / r.height];
   };
@@ -553,6 +684,8 @@ function zoomEinrichten(platz, karte) {
   knopf.addEventListener('click', (e) => { e.stopPropagation(); zoom.s = 1; anwenden(); });
   karte.append(knopf);
   anwenden();
+  bildPlanen();
+  animationenSteuern(platz);
 
   let pinch = null;   // { d0, s0, anker: [svgX, svgY] }
   let pan = null;     // { x, y, bewegt }
@@ -570,6 +703,7 @@ function zoomEinrichten(platz, karte) {
       const m = mitte(e.touches);
       pinch = { d0: abstand(e.touches), s0: zoom.s, anker: svgPunkt(m[0], m[1]) };
       pan = null;
+      gesteStarten();
     } else if (e.touches.length === 1 && zoom.s > 1.001 && !bewegen && !aufObjekt(e.target)) {
       pan = { x: e.touches[0].clientX, y: e.touches[0].clientY, bewegt: false };
     }
@@ -581,7 +715,7 @@ function zoomEinrichten(platz, karte) {
       const m = mitte(e.touches);
       zoom.s = Math.min(ZOOM_MAX, Math.max(1, pinch.s0 * abstand(e.touches) / pinch.d0));
       // Der Punkt unter der Fingermitte bleibt unter der Fingermitte
-      const r = svg.getBoundingClientRect();
+      const r = rahmen();
       const w = w0 / zoom.s, h = h0 / zoom.s;
       zoom.cx = pinch.anker[0] - (m[0] - r.left) * w / r.width + w / 2;
       zoom.cy = pinch.anker[1] - (m[1] - r.top) * h / r.height + h / 2;
@@ -590,7 +724,10 @@ function zoomEinrichten(platz, karte) {
       e.preventDefault();
       const t = e.touches[0];
       const k = einheit();
-      if (Math.abs(t.clientX - pan.x) + Math.abs(t.clientY - pan.y) > 2) pan.bewegt = true;
+      if (Math.abs(t.clientX - pan.x) + Math.abs(t.clientY - pan.y) > 2) {
+        if (!pan.bewegt) gesteStarten();
+        pan.bewegt = true;
+      }
       zoom.cx -= (t.clientX - pan.x) * k;
       zoom.cy -= (t.clientY - pan.y) * k;
       pan.x = t.clientX;
@@ -605,6 +742,7 @@ function zoomEinrichten(platz, karte) {
       if (pan.bewegt) { klickSperre = true; setTimeout(() => { klickSperre = false; }, 350); }
       pan = null;
     }
+    if (!pinch && !pan && e.touches.length === 0) gesteBeenden();
     // Doppeltipp auf freie Fläche: hineinzoomen (Faktor 2 an dieser Stelle) oder zurück auf das ganze Gewächshaus
     if (e.touches.length === 0 && e.changedTouches.length === 1 && !bewegen && !aufObjekt(e.target)) {
       const t = e.changedTouches[0];
@@ -620,10 +758,36 @@ function zoomEinrichten(platz, karte) {
       }
     }
   });
+  platz.addEventListener('touchcancel', () => { pinch = null; pan = null; gesteBeenden(); });
   // iOS: eigenes Zoomen der Seite verhindern, solange auf der Szene gezoomt wird
   platz.addEventListener('gesturestart', (e) => e.preventDefault());
   // Nach Zoomen oder Verschieben keinen Klick auslösen (sonst öffnet sich ein Blatt)
   platz.addEventListener('click', (e) => { if (klickSperre) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
+
+// Animationen der Szene (SVG und CSS) nur laufen lassen, wenn die Szene zu sehen ist. Jede laufende Animation zwingt den
+// Browser, Bild für Bild zu zeichnen; außer Sicht (weiter unten gescrollt, App im Hintergrund) spart das Akku und hält
+// Scrollen und Tippen flüssig.
+function animationenSteuern(platz) {
+  const svgs = () => [...platz.querySelectorAll('svg')];
+  let sichtbar = true;
+  const setzen = () => {
+    const laufen = sichtbar && document.visibilityState === 'visible';
+    platz.classList.toggle('szene-pause', !laufen);
+    for (const s of svgs()) {
+      try { if (laufen) s.unpauseAnimations(); else s.pauseAnimations(); } catch (e) { /* ältere Browser */ }
+    }
+  };
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver((eintraege) => {
+      sichtbar = eintraege.some(x => x.isIntersecting);
+      setzen();
+      if (!platz.isConnected) io.disconnect();
+    });
+    io.observe(platz);
+  }
+  const sicht = () => { if (!platz.isConnected) document.removeEventListener('visibilitychange', sicht); else setzen(); };
+  document.addEventListener('visibilitychange', sicht);
 }
 
 // Objekt unter dem Zeiger: {art, id, el} oder null

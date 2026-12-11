@@ -2651,3 +2651,12 @@ button.h20-kachel { cursor: pointer; }
   100% { opacity: 0; transform: translate(-50%, -56px) scale(0.95); }
 }
 @media (prefers-reduced-motion: reduce) { .ga-ernte-plus { animation-duration: 0.01s; } }
+
+/* Szene: Teilchen-Ebene über dem Bild, Bild der Szene während Zoom-Gesten, angehaltene Animationen */
+.szene-platz { position: relative; }
+/* eigene Grafikschicht: sonst zeichnet der Browser bei jedem Teilchen-Bild die ganze Szene darunter neu */
+.szene-platz .szene-ueber { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; will-change: transform; }
+.szene-platz .szene-bild { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; pointer-events: none; }
+.szene-pause * { animation-play-state: paused !important; }
+
+.sh-vorschau .vorschau-bild { display: block; width: 100%; height: auto; }

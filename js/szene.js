@@ -998,7 +998,7 @@ function huelle(pts) {
 
 // Lichtbahn durch das Glas: Huelle aus der Fensteroeffnung und ihrem Schatten am Boden, weicher Verlauf von warm nach transparent.
 // Staubteilchen schweben im Strahl (langsame SMIL-Bewegung, bei reduzierter Bewegung ohne Bewegung).
-function lichtbahn(uid, G, phase, ruhig) {
+function lichtbahn(uid, G, phase, ruhig, staubZiel = null) {
   const b = LICHTBAHN[phase];
   if (!b) return '';
   const { wand: w, k } = b;
@@ -1020,6 +1020,7 @@ function lichtbahn(uid, G, phase, ruhig) {
   let s = `<defs>${grad}${weich}</defs>` + poly(huelle(pts), `fill="url(#${uid}-strahl)" filter="url(#${uid}-strahlweich)"`);
   if (b.mond) return `<g pointer-events="none">${s}</g>`;
   const r = zufall(7741);
+  let staub = '';
   for (let n = 0; n < 12; n++) {
     const d = r() * 0.9 * 220 * k;
     const zMin = d / k;
@@ -1027,11 +1028,12 @@ function lichtbahn(uid, G, phase, ruhig) {
     const sp = s0 + r() * (s1 - s0);
     const p = raumPunkt(w, d, sp, z);
     const form = kreis(0, 0, 1 + r() * 0.7, 'fill="#fffbea" stroke="#fff3c4" stroke-width="0.4"');
-    s += bewegt(p[0], p[1], {
+    staub += bewegt(p[0], p[1], {
       dx: (r() - 0.5) * 6, dy: -(3 + r() * 5), dauer: 9 + r() * 5, beginn: -(r() * 12).toFixed(1),
       sway: 2 + r() * 2, swayDauer: 5 + r() * 3, op: 0.85,
     }, form, ruhig);
   }
+  if (staubZiel) staubZiel.push(staub); else s += staub;
   return `<g pointer-events="none">${s}</g>`;
 }
 
@@ -1241,6 +1243,42 @@ export function vorschau(inhalt, klasse = '') {
   return box;
 }
 
+// Gemerkte Vorschau (Shop-Karten): beim ersten Mal wie vorschau() als SVG, danach als fertiges Bild (ein <img> statt
+// hunderter SVG-Elemente). schluessel muss den Inhalt eindeutig beschreiben, erzeuge() liefert den SVG-Inhalt.
+const VORSCHAU_BILDER = new Map();
+export function vorschauGemerkt(schluessel, erzeuge, klasse = '') {
+  const url = VORSCHAU_BILDER.get(schluessel);
+  if (url) {
+    const box = document.createElement('span');
+    box.className = klasse;
+    box.setAttribute('aria-hidden', 'true');
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = '';
+    img.decoding = 'async';
+    img.className = 'vorschau-bild';
+    box.append(img);
+    return box;
+  }
+  const box = vorschau(erzeuge(), klasse);
+  box.dataset.merken = schluessel;
+  return box;
+}
+// Eingepasste Vorschau als Bild merken (nach einpassen, wenn Zeit ist)
+function vorschauMerken(svg, schluessel) {
+  if (!schluessel || VORSCHAU_BILDER.has(schluessel)) return;
+  const los = () => {
+    if (VORSCHAU_BILDER.has(schluessel)) return;
+    const kopie = svg.cloneNode(true);
+    kopie.removeAttribute('data-einpassen');
+    kopie.setAttribute('width', '240');
+    kopie.setAttribute('height', '240');
+    const xml = new XMLSerializer().serializeToString(kopie);
+    VORSCHAU_BILDER.set(schluessel, URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' })));
+  };
+  if (window.requestIdleCallback) requestIdleCallback(los, { timeout: 3000 }); else setTimeout(los, 200);
+}
+
 // Setzt den Ausschnitt aller Vorschauen unter wurzel: quadratisch, um das Objekt zentriert, mit Rand
 export function einpassen(wurzel) {
   for (const svg of wurzel.querySelectorAll('svg[data-einpassen]')) {
@@ -1255,6 +1293,7 @@ export function einpassen(wurzel) {
     const cx = b.x + b.width / 2;
     const cy = b.y + b.height / 2;
     svg.setAttribute('viewBox', `${f(cx - seite / 2)} ${f(cy - seite / 2)} ${f(seite)} ${f(seite)}`);
+    if (svg.parentElement && svg.parentElement.dataset.merken) vorschauMerken(svg, svg.parentElement.dataset.merken);
   }
 }
 
@@ -1453,11 +1492,15 @@ export function zeichneSzene(container, zustand) {
 
   // Lichtstrahl; Raum-Stimmung (abend, nacht); Lichter danach; vorn: Zaun, Blumenkasten, Schnee vor dem Glas
   // Lichtbahn (Sonne je Phase, Mond nachts), Gesamttoenung je Phase, dann Lampen mit Schein
-  const strahl = lichtbahn(uid, G, phase, ruhig);
+  // Bewegte Teilchen (Staub im Sonnenstrahl, Saison-Teilchen) kommen in eine eigene SVG-Ebene über der Szene.
+  // So muss der Browser pro Bild nur diese kleine Ebene neu zeichnen, nicht die ganze Szene mit tausenden Elementen.
+  const teilchen = [];
+  const strahl = lichtbahn(uid, G, phase, ruhig, teilchen);
   const stimmung = raumtoenung(G, phase);
   const lichter = (getoent ? lichterkette(uid, G, faktor, phase) : '') +
     lichtEintraege.sort((a, b) => a.key - b.key).map((o) => o.svg).join('');
-  const vorn = zaun(G, rc, winter) + blumenkasten(G, saison) + saisonTeilchen(saison, G, ruhig);
+  const vorn = zaun(G, rc, winter) + blumenkasten(G, saison);
+  teilchen.push(saisonTeilchen(saison, G, ruhig));
 
   // Ausschnitt: eng um das Gewaechshaus. Sonst: wie bisher, bei 6 x 6 unveraendert 0 0 800 644, groesser wachsend.
   let x0, y0, breite, hoehe;
@@ -1474,9 +1517,15 @@ export function zeichneSzene(container, zustand) {
   }
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${breite} ${hoehe}" width="100%">` +
-    defs(uid) + (saison ? TEILCHEN_STIL : '') + `<rect x="${x0}" y="${y0}" width="${breite}" height="${hoehe}" fill="#a9d3a5"/>` +
+    defs(uid) + `<rect x="${x0}" y="${y0}" width="${breite}" height="${hoehe}" fill="#a9d3a5"/>` +
     hinten + '<g pointer-events="none">' + strahl + '</g>' + vorderkanteClip(uid, G) + `<g clip-path="url(#${uid}-vorn)">` + inhalt + '</g>' + '<g pointer-events="none">' + stimmung + lichter + '</g>' + '<g pointer-events="none">' + vorn + '</g>' + marken + '</svg>';
 
+  const bewegtes = teilchen.join('');
+  const ueber = bewegtes
+    ? `<svg xmlns="http://www.w3.org/2000/svg" class="szene-ueber" viewBox="${x0} ${y0} ${breite} ${hoehe}" aria-hidden="true">` +
+      (saison ? TEILCHEN_STIL : '') + bewegtes + '</svg>'
+    : '';
+
   container.innerHTML = '';
-  container.insertAdjacentHTML('beforeend', svg);
+  container.insertAdjacentHTML('beforeend', svg + ueber);
 }

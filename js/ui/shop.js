@@ -19,7 +19,7 @@ import { SAAT } from '../grafik/saat.js';
 import { SAISON } from '../grafik/saison.js';
 import { RARITAETEN, silhouette } from '../grafik/raritaeten.js';
 import { iso, poly, linie, kreis } from '../grafik/hilfen.js';
-import { vorschau, einpassen } from '../szene.js';
+import { vorschau, vorschauGemerkt, einpassen } from '../szene.js';
 import { el, muenzSvg, svgBox, zahl } from './bausteine.js';
 
 // Zwei Hauptkategorien, je Hauptkategorie Unterkategorien (Pillen, waagerecht wischbar)
@@ -333,9 +333,9 @@ function saisonBild(typ) {
 
 // Vorschau: Bild aus dem Grafik-Modul, oder "bald" wenn der Artikel noch nicht gezeichnet ist
 function bildVon(a) {
-  const inhalt = grafikVon(a);
-  return inhalt
-    ? el('div', { class: 'sh-bild' }, vorschau(inhalt, 'sh-vorschau'))
+  // Gemerkt als Bild: ab dem zweiten Öffnen keine hundertfachen SVG-Elemente pro Karte mehr
+  return a.gezeichnet
+    ? el('div', { class: 'sh-bild' }, vorschauGemerkt(`${a.kategorie}|${a.typ}`, () => grafikVon(a), 'sh-vorschau'))
     : el('div', { class: 'sh-bild sh-bald' }, el('span', { text: 'bald' }));
 }
 
@@ -1012,7 +1012,7 @@ function rahmenSvg(id) {
 function topfBild(typ) {
   const t = TOEPFE[typ];
   const [R, H] = t && t.groesse === 'kuebel' ? [18, 26] : [12, 18];
-  return el('div', { class: 'sh-bild' }, vorschau(t ? t.zeichne(R, H) : '', 'sh-vorschau'));
+  return el('div', { class: 'sh-bild' }, vorschauGemerkt(`topf|${typ}`, () => (t ? t.zeichne(R, H) : ''), 'sh-vorschau'));
 }
 
 function topfBereich(ctx) {
